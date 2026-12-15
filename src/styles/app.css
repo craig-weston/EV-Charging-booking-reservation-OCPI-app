@@ -527,6 +527,9 @@ p { margin: 0; }
 .energy-note { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
 .en-fromtruck { display: inline-flex; align-items: center; gap: 3px; color: var(--charging); font-weight: 650; }
 .en-fromtruck .icon { width: 12px; height: 12px; }
+.en-meter { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.en-meter > span:first-child { display: inline-flex; align-items: center; gap: 4px; color: var(--charging); font-weight: 600; }
+.en-meter .icon { width: 12px; height: 12px; }
 .vin-list > li { padding: 6px 0; }
 .vin-list > li { flex-wrap: wrap; }
 .vin-list .input { flex: 0 0 auto; width: 16em; font-size: 13px; letter-spacing: .02em; }

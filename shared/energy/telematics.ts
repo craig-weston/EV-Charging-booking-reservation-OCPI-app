@@ -16,7 +16,8 @@ export interface Telemetry {
   lon?: number;
   /** When the truck measured it. */
   at: string;
-  source: "rfms" | "api" | "simulated";
+  /** "charger": the truck told the charger over ISO 15118 (OCPP SoC meter value). */
+  source: "rfms" | "api" | "simulated" | "charger";
 }
 
 export interface RfmsSettings {

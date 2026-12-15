@@ -23,7 +23,7 @@ import type { FlexEvent } from "../shared/energy/flex";
 import { v2gPass, type V2gVisit } from "../shared/energy/v2g";
 import { openSecret } from "./security";
 import { signature } from "./webhooks";
-import { cannotCharge, type ChargerNow } from "../shared/energy/chargers";
+import { cannotCharge, socFromCharger, type ChargerNow } from "../shared/energy/chargers";
 import { answerUrl, depotChargers, hookToken, reportUrl, simulatorSend, subscribeStations } from "./chargers";
 import { fleetTelemetry } from "./telematics";
 import { iso } from "../shared/util";
@@ -142,7 +142,10 @@ export async function depotInputs(ctx: Ctx, depot: Depot, visits: DepotVisit[], 
   const faults: Record<string, string> = {};
   for (const c of depot.chargers) if (cannotCharge(chargers[c.id])) faults[c.id] = chargers[c.id].fault ?? "Can't charge now";
   const rows = active.map((planned) => {
-    const truck = socFromTruck(telemetry[planned.vehicle_id], planned, now);
+    // The newest of the truck's own reading and what it told its charger.
+    const fromTruck = socFromTruck(telemetry[planned.vehicle_id], planned, now);
+    const fromCharger = planned.charger_id ? socFromCharger(chargers[planned.charger_id], planned, now) : null;
+    const truck = fromCharger && (!fromTruck || fromCharger.at >= fromTruck.at) ? fromCharger : fromTruck;
     const v = truck ? { ...planned, soc_start: Math.round(truck.soc_pct) } : planned;
     const veh = vehicles.find((x) => x.id === v.vehicle_id) ?? null;
     const ch = depot.chargers.find((c) => c.id === v.charger_id) ?? null;
@@ -291,7 +294,8 @@ export async function dispatchDepot(ctx: Ctx, row: FleetEnergyRow, depot: Depot,
   } else if (c.kind === "simulator") {
     const now = Date.parse(at);
     const pluggedIn = new Set(view.visits.filter((v) => v.visit.charger_id && Date.parse(v.visit.arrive_at) <= now && now < Date.parse(v.visit.depart_at)).map((v) => v.visit.charger_id!));
-    results = await simulatorSend(ctx, row.fleet_id, depot, profiles, at, pluggedIn);
+    const trucks = Object.fromEntries(view.visits.filter((v) => v.visit.charger_id && pluggedIn.has(v.visit.charger_id) && v.battery_kwh).map((v) => [v.visit.charger_id!, { soc: v.visit.soc_start, battery: v.battery_kwh! }]));
+    results = await simulatorSend(ctx, row.fleet_id, depot, profiles, at, pluggedIn, trucks);
   } else {
     const secret = row.secrets[depot.id] ? await openSecret(row.secrets[depot.id], ctx.env.DATA_ENCRYPTION_KEY, ctx.env.DATA_ENCRYPTION_KEY_PREVIOUS) : null;
     // Where the chargers' answers and status messages come back to (server/chargers.ts).

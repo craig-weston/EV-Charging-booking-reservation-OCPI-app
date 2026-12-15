@@ -56,4 +56,5 @@ sent as `ChargingOnly` with a limit. When a profile contains give-back, CitrineO
 This is a pilot. In late 2026, bidirectional charging for heavy trucks is at demonstration stage
 (for example MAN's eTGX and Scania's demos), and there's no commercial V2G over MCS yet. The
 planner, limits and reporting are ready for a single-truck trial on a CCS bidirectional charger.
-Delivery is planned rather than metered.
+The plan is what's sent to the chargers. When the V2G chargers send meter values, the pilot panel
+shows the energy they measured going back and in ([meter readings](chargers.md#meter-readings)).

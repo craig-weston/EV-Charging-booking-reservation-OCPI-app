@@ -122,7 +122,7 @@ depots with automatic sending switched on (`server/depot.ts → runDepotDispatch
 ## Limits
 
 - Plans cover up to 72 hours ahead.
-- Current charge levels come from the trucks themselves (telematics), planners or the API. The
-  chargers' meter values aren't read back yet; their answers, status and faults are.
+- Current charge levels come from the trucks themselves (telematics), the truck's report through
+  its charger ([meter readings](chargers.md#meter-readings)), planners or the API.
 - On the Workers free plan (10 ms CPU per request), very large depots (dozens of trucks over
   several days) may need the paid plan's CPU allowance.
