@@ -30,7 +30,8 @@ import type { SmartMode } from "../../shared/model";
 import { cleanEnergy, type DepotVisit } from "../../shared/energy/depot";
 import { cleanReading, type Telemetry } from "../../shared/energy/telematics";
 import { fleetTelemetry, matchVehicle, pollFleet, recordTelemetry } from "../telematics";
-import { depotChargers, handleChargerHook, resetChargers, simulatorTick } from "../chargers";
+import { depotChargers, depotMeterLogs, handleChargerHook, resetChargers, simulatorTick } from "../chargers";
+import { measuredByCharger } from "../../shared/energy/meter";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -395,10 +396,11 @@ async function fleetRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: stri
     const row = await energyRow(ctx, fleetId);
     const depot = row.config.depots.find((d) => d.id === id);
     if (!depot) throw new ApiError(404, "Depot not found");
-    await closeEndedEvents(ctx, fleetId);
     await simulatorTick(ctx, fleetId, depot);
+    await closeEndedEvents(ctx, fleetId);
     const [visits, vehicles, events, telemetry, chargers] = await Promise.all([ctx.store.listDepotVisits(fleetId, iso(ctx.now())), ctx.store.listVehicles(fleetId), ctx.store.listFlexEvents(fleetId, iso(ctx.now())), fleetTelemetry(ctx, fleetId, row), depotChargers(ctx, fleetId, depot)]);
-    return json({ ...(await depotPlan(ctx, depot, visits, vehicles, events, telemetry, chargers)), dispatch: row.state?.dispatch?.[depot.id] ?? null, chargers });
+    const measured = depot.control.kind === "simulated" ? {} : measuredByCharger(await depotMeterLogs(ctx, fleetId, depot), ctx.now().getTime() - 24 * 3_600_000);
+    return json({ ...(await depotPlan(ctx, depot, visits, vehicles, events, telemetry, chargers)), dispatch: row.state?.dispatch?.[depot.id] ?? null, chargers, measured });
   }
   // The simulator: forget the chargers' reports, so a fault can be shown again.
   if (res === "depots" && id && action === "reset-chargers" && m === "POST") {

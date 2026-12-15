@@ -5,6 +5,8 @@
 // charger simulator, which sends the same frames a real station would. See docs/chargers.md.
 
 import { iso } from "../util";
+import { METER_FRESH_MS, type MeterReading } from "./meter";
+import type { Telemetry } from "./telematics";
 
 export type ChargerState = "available" | "occupied" | "charging" | "faulted" | "unavailable" | "offline";
 
@@ -25,6 +27,8 @@ export interface ChargerNow {
   /** What's wrong, in plain words, when it's faulted or unavailable. */
   fault: string | null;
   answer: ChargerAnswer | null;
+  /** Its latest meter reading (energy, power, the truck's charge), if it sends them. */
+  meter?: MeterReading | null;
 }
 
 /** A charger that can't charge now: the plan gives it nothing until it reports it's back. */
@@ -32,7 +36,24 @@ export const cannotCharge = (c: Pick<ChargerNow, "state"> | null | undefined) =>
 
 /** The facts stored for a charger, combined. The newest report wins; a problem holds until cleared
  *  or until the station says the connector is usable again. */
-export function chargerNow(f: { status?: ChargerStatus; problem?: ChargerProblem; answer?: ChargerAnswer }, link?: StationLink): ChargerNow {
+export function chargerNow(f: { status?: ChargerStatus; problem?: ChargerProblem; answer?: ChargerAnswer; meter?: MeterReading }, link?: StationLink): ChargerNow {
+  const out = chargerState(f, link);
+  return f.meter ? { ...out, meter: f.meter } : out;
+}
+
+/** Power and the truck's charge now, when the reading is recent: null otherwise. */
+export const freshMeter = (c: Pick<ChargerNow, "meter"> | null | undefined, now: number): MeterReading | null =>
+  c?.meter && now - Date.parse(c.meter.at) <= METER_FRESH_MS ? c.meter : null;
+
+/** The truck's charge as its charger reports it (ISO 15118 SoC), for a truck that's on it now. */
+export function socFromCharger(c: Pick<ChargerNow, "meter"> | null | undefined, visit: { arrive_at: string; status: string }, now: number): Telemetry | null {
+  const m = freshMeter(c, now);
+  if (m?.soc_pct == null) return null;
+  const here = visit.status === "plugged_in" || Date.parse(visit.arrive_at) <= now;
+  return here ? { soc_pct: m.soc_pct, at: m.at, source: "charger", ...(m.power_kw != null && m.power_kw > 0.5 ? { charging: "charging" as const } : { charging: "connected" as const }) } : null;
+}
+
+function chargerState(f: { status?: ChargerStatus; problem?: ChargerProblem; answer?: ChargerAnswer }, link?: StationLink): ChargerNow {
   const { status, problem } = f;
   const answer = f.answer ?? null;
   const faultedByStatus = status?.state === "faulted";

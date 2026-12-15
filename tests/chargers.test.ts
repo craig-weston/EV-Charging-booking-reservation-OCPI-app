@@ -130,7 +130,7 @@ test("CitrineOS: answers come back through the callback, faults through the subs
   // One subscription per station, for its status messages, to the depot's report address.
   const subs = calls.filter((c) => c.url.pathname === "/ocpprouter/subscription");
   assert.deepEqual(subs.map((s) => s.body.ocppConnectionName), ["CP-A", "CP-B"]);
-  assert.equal(subs[0].body.messageRegexFilter, "StatusNotification|NotifyEvent");
+  assert.equal(subs[0].body.messageRegexFilter, "StatusNotification|NotifyEvent|MeterValues|TransactionEvent");
   const report = String(subs[0].body.url);
   assert.match(report, /\/api\/chargers\/[^/]+\/yard\/[A-Za-z0-9_-]{20,}$/);
   // Each profile carries a callback address for the charger's answer.
