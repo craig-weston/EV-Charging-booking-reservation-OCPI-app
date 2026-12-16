@@ -7,6 +7,12 @@
 // Maximum flow first means every truck gets its energy whenever that's physically possible (the
 // departure guarantee); among those plans, the cheapest (cost + carbon weight) is chosen. Trucks
 // that can't be filled in time are flagged with their shortfall.
+//
+// The price of a kWh depends only on the half-hour, not on which truck takes it. So the half-hours'
+// loads form a polymatroid, and filling half-hours cheapest first, each as full as the flow allows
+// (rerouting earlier trucks when that frees room, never lowering an earlier half-hour's load), gives
+// the exact cheapest maximum flow. Each step only searches back from one half-hour, which keeps
+// large depots (dozens of trucks over three days) inside the Workers free plan's CPU allowance.
 
 import { HALF_HOUR, floorHalfHour } from "./carbon";
 
@@ -75,43 +81,56 @@ export function buildSlots(from: number, to: number, priceAt: (t: number) => num
   return out;
 }
 
-// --- min-cost flow (successive shortest paths, Bellman–Ford on the residual graph) ----------------
+// --- the flow network, filled cheapest half-hour first ----------------------------------------------
 
-interface Edge { to: number; rev: number; cap: number; cost: number }
+interface Edge { to: number; rev: number; cap: number }
+/** Scratch arrays for the searches, made once per plan. */
+interface Work { seen: Int32Array; dead: Uint8Array; prevNode: Int32Array; prevEdge: Int32Array; queue: Int32Array; stamp: number }
+const EPS = 1e-9;
 class Graph {
   g: Edge[][];
   constructor(n: number) { this.g = Array.from({ length: n }, () => []); }
-  add(u: number, v: number, cap: number, cost: number): [number, number] {
-    this.g[u].push({ to: v, rev: this.g[v].length, cap, cost });
-    this.g[v].push({ to: u, rev: this.g[u].length - 1, cap: 0, cost: -cost });
+  add(u: number, v: number, cap: number): [number, number] {
+    this.g[u].push({ to: v, rev: this.g[v].length, cap });
+    this.g[v].push({ to: u, rev: this.g[u].length - 1, cap: 0 });
     return [u, this.g[u].length - 1];
   }
-  run(s: number, t: number): void {
-    const n = this.g.length, EPS = 1e-9;
-    for (let iter = 0; iter < 20000; iter++) {
-      const dist = new Array<number>(n).fill(Infinity), inq = new Array<boolean>(n).fill(false);
-      const pv = new Array<number>(n).fill(-1), pe = new Array<number>(n).fill(-1);
-      dist[s] = 0;
-      const q = [s]; inq[s] = true;
-      while (q.length) { // SPFA
-        const u = q.shift()!; inq[u] = false;
+  /** Pushes as much as possible from `src` into `last` → sink (edge `out`), searching backwards
+   *  from `last`. Earlier half-hours keep their loads: flow through them is only ever rerouted.
+   *
+   *  What can be reached from the source only ever shrinks (augmenting adds edges back towards the
+   *  source along the path, into nodes it could already reach). So nodes a failed search visited
+   *  can never reach it again: they're marked `dead` and skipped from then on, which keeps the
+   *  whole run close to one pass over the network. */
+  fill(src: number, last: number, out: Edge, w: Work): void {
+    const { seen, dead, prevNode, prevEdge, queue } = w;
+    for (let guard = 0; guard < 100_000 && out.cap > EPS; guard++) {
+      if (dead[last]) return;
+      const mark = ++w.stamp;
+      let head = 0, tail = 0, found = false;
+      queue[tail++] = last; seen[last] = mark;
+      while (head < tail && !found) {
+        const u = queue[head++];
         const eu = this.g[u];
         for (let i = 0; i < eu.length; i++) {
-          const e = eu[i];
-          if (e.cap > EPS && dist[u] + e.cost < dist[e.to] - 1e-12) {
-            dist[e.to] = dist[u] + e.cost; pv[e.to] = u; pe[e.to] = i;
-            if (!inq[e.to]) { q.push(e.to); inq[e.to] = true; }
-          }
+          const p = eu[i].to;
+          if (seen[p] === mark || dead[p]) continue;
+          const back = this.g[p][eu[i].rev]; // the edge p → u
+          if (back.cap <= EPS) continue;
+          seen[p] = mark; prevNode[p] = u; prevEdge[p] = eu[i].rev;
+          if (p === src) { found = true; break; }
+          queue[tail++] = p;
         }
       }
-      if (dist[t] === Infinity) return;
-      let f = Infinity;
-      for (let v = t; v !== s; v = pv[v]) f = Math.min(f, this.g[pv[v]][pe[v]].cap);
+      if (!found) { for (let k = 0; k < tail; k++) dead[queue[k]] = 1; return; }
+      let f = out.cap;
+      for (let v = src; v !== last; v = prevNode[v]) f = Math.min(f, this.g[v][prevEdge[v]].cap);
       if (!(f > EPS)) return;
-      for (let v = t; v !== s; v = pv[v]) {
-        const e = this.g[pv[v]][pe[v]];
-        e.cap -= f; this.g[v][e.rev].cap += f;
+      for (let v = src; v !== last; v = prevNode[v]) {
+        const e = this.g[v][prevEdge[v]];
+        e.cap -= f; this.g[e.to][e.rev].cap += f;
       }
+      out.cap -= f;
     }
   }
 }
@@ -123,26 +142,50 @@ export function planDepot(slots: PlanSlot[], visits: PlanVisit[], chargers: Char
   const chargerKeys = new Map<string, number>(); // key → max kW
   for (const c of chargers) chargerKeys.set(c.id, c.maxKw);
   for (const v of visits) if (!v.chargerId || !chargerKeys.has(v.chargerId)) chargerKeys.set(`v:${v.id}`, v.maxKw);
-  const keyOf = (v: PlanVisit) => (v.chargerId && chargers.some((c) => c.id === v.chargerId) ? v.chargerId : `v:${v.id}`);
+  const real = new Set(chargers.map((c) => c.id));
+  const keyOf = (v: PlanVisit) => (v.chargerId && real.has(v.chargerId) ? v.chargerId : `v:${v.id}`);
   const ckeys = [...chargerKeys.keys()];
   const cIndex = new Map(ckeys.map((k, i) => [k, i]));
 
-  const SRC = 0, V0 = 1, CS0 = V0 + visits.length, SL0 = CS0 + ckeys.length * S, SNK = SL0 + S;
-  const G = new Graph(SNK + 1);
+  // Nodes: source, trucks, half-hours, sink, then a node per charger half-hour that two or more
+  // trucks share (otherwise the charger's limit goes straight onto the truck's own edge).
+  const SRC = 0, V0 = 1, SL0 = V0 + visits.length, SNK = SL0 + S;
   const unitCost = (j: number) => slots[j].price + (slots[j].carbon != null ? (w * slots[j].carbon!) / 1000 : 0) + j * 1e-7; // tiny: earlier wins ties
+  const spans = visits.map((v) => {
+    let a = 0, b = S;
+    while (a < S && slots[a].end <= v.from) a++;
+    while (b > a && slots[b - 1].start >= v.to) b--;
+    return [a, b] as const;
+  });
+  const sharers = new Map<number, number>(); // charger × half-hour → trucks using it
+  visits.forEach((v, i) => { const ci = cIndex.get(keyOf(v))!; for (let j = spans[i][0]; j < spans[i][1]; j++) sharers.set(ci * S + j, (sharers.get(ci * S + j) ?? 0) + 1); });
+  const shared = new Map<number, number>(); // charger × half-hour → its node
+  let nodes = SNK + 1;
+  for (const [k, n] of sharers) if (n > 1) shared.set(k, nodes++);
+  const G = new Graph(nodes);
   const visitEdges: { v: number; j: number; edge: [number, number] }[] = [];
   visits.forEach((v, i) => {
-    G.add(SRC, V0 + i, Math.max(0, v.needKwh), 0);
+    G.add(SRC, V0 + i, Math.max(0, v.needKwh));
     const ci = cIndex.get(keyOf(v))!;
-    for (let j = 0; j < S; j++) {
+    const cmax = chargerKeys.get(keyOf(v))!;
+    for (let j = spans[i][0]; j < spans[i][1]; j++) {
       const ov = Math.max(0, Math.min(v.to, slots[j].end) - Math.max(v.from, slots[j].start)) / 3_600_000;
       if (ov <= 0) continue;
-      visitEdges.push({ v: i, j, edge: G.add(V0 + i, CS0 + ci * S + j, v.maxKw * ov, unitCost(j)) });
+      const via = shared.get(ci * S + j);
+      visitEdges.push({ v: i, j, edge: via != null ? G.add(V0 + i, via, v.maxKw * ov) : G.add(V0 + i, SL0 + j, Math.min(v.maxKw * ov, cmax * hours[j])) });
     }
   });
-  ckeys.forEach((k, ci) => { for (let j = 0; j < S; j++) G.add(CS0 + ci * S + j, SL0 + j, chargerKeys.get(k)! * hours[j], 0); });
-  for (let j = 0; j < S; j++) G.add(SL0 + j, SNK, slots[j].headroomKw * hours[j], 0);
-  G.run(SRC, SNK);
+  for (const [k, node] of shared) G.add(node, SL0 + (k % S), chargerKeys.get(ckeys[Math.floor(k / S)])! * hours[k % S]);
+  // Half-hours open cheapest first; each is filled as far as the trucks allow before the next opens.
+  const sinkEdges = slots.map((_, j) => { const [u, i] = G.add(SL0 + j, SNK, 0); return G.g[u][i]; });
+  const order = slots.map((_, j) => j).sort((a, b) => unitCost(a) - unitCost(b));
+  const work: Work = { seen: new Int32Array(nodes), dead: new Uint8Array(nodes), prevNode: new Int32Array(nodes), prevEdge: new Int32Array(nodes), queue: new Int32Array(nodes), stamp: 0 };
+  for (const j of order) {
+    const cap = slots[j].headroomKw * hours[j];
+    if (!(cap > EPS)) continue;
+    sinkEdges[j].cap = cap;
+    G.fill(SRC, SL0 + j, sinkEdges[j], work);
+  }
 
   const out: VisitPlan[] = visits.map((v) => ({ id: v.id, kw: new Array<number>(S).fill(0), deliveredKwh: 0, shortfallKwh: 0, cost: 0, kg: 0, readyAt: null }));
   for (const { v, j, edge } of visitEdges) {
