@@ -1828,3 +1828,5 @@ button.en-truck:hover .en-row-chev, button.en-truck:focus-visible .en-row-chev {
   .en-setup { padding: 22px 20px; }
 }
 @media (prefers-reduced-motion: reduce) { .en-bar.live, .en-on.live, .en-live { animation: none; } }
+.en-agg { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 10px; min-width: 0; }
+.en-agg legend { padding: 0 4px; }

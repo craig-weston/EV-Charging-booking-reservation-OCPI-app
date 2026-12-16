@@ -63,10 +63,51 @@ export interface DepotFlex {
 /** Per fleet: who sends the events. */
 export interface FlexProvider {
   kind: "simulated" | "aggregator";
+  /** The first aggregator (id "main"): its name, report address and secret hint. */
   name: string;
   /** Where commitments and delivery reports are posted (signed). */
   report_url: string | null;
   secret_hint?: string;
+  /** Depots the first aggregator sends events for: empty means all. */
+  depot_ids?: string[];
+  /** More aggregators, each with its own secret, report address and depots. */
+  more?: FlexAggregator[];
+}
+
+/** One aggregator sending events: who it is, where reports go, which depots it covers. */
+export interface FlexAggregator {
+  /** "main" for the first; "agg-" and six letters or digits for the others. */
+  id: string;
+  name: string;
+  report_url: string | null;
+  secret_hint?: string;
+  /** Empty: every depot. */
+  depot_ids: string[];
+}
+
+export const MAX_AGGREGATORS = 5;
+export const MAIN_AGGREGATOR = "main";
+const AGG_ID = /^agg-[a-z0-9]{6}$/;
+/** Where an aggregator's signing secret is kept among the fleet's secrets. */
+export const aggSecretKey = (id: string) => (id === MAIN_AGGREGATOR ? "flex" : `flex:${id}`);
+export const newAggregatorId = () => `agg-${Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("")}`;
+
+/** Every aggregator, the first one included (none when events are simulated). */
+export function aggregatorsOf(p: FlexProvider | null | undefined): FlexAggregator[] {
+  if (!p || p.kind !== "aggregator") return [];
+  return [{ id: MAIN_AGGREGATOR, name: p.name, report_url: p.report_url, ...(p.secret_hint ? { secret_hint: p.secret_hint } : {}), depot_ids: p.depot_ids ?? [] }, ...(p.more ?? [])];
+}
+/** Whether an aggregator sends events for this depot. */
+export const coversDepot = (a: FlexAggregator, depotId: string) => !a.depot_ids.length || a.depot_ids.includes(depotId);
+
+// Events from the first aggregator keep the aggregator's own id; others' get "agg-xxxxxx:" in front,
+// so two aggregators can use the same ids without clashing (and no database change was needed).
+/** The stored event id for an aggregator's own id. */
+export const eventRef = (aggId: string, providerId: string | null) => (providerId == null ? null : aggId === MAIN_AGGREGATOR ? providerId : `${aggId}:${providerId}`);
+/** Which aggregator a stored event came from, and its own id for that aggregator. */
+export function splitRef(stored: string | null): { aggregator: string; id: string | null } {
+  const m = stored ? /^(agg-[a-z0-9]{6}):(.*)$/.exec(stored) : null;
+  return m ? { aggregator: m[1], id: m[2] } : { aggregator: MAIN_AGGREGATOR, id: stored };
 }
 
 export const DEFAULT_DEPOT_FLEX: DepotFlex = { enabled: false, programmes: ["DFS", "DNO"], auto_accept: true, min_price_mwh: 100 };
@@ -86,13 +127,28 @@ export function cleanDepotFlex(x: Partial<DepotFlex> | null | undefined): DepotF
   };
 }
 
+const cleanUrl = (v: unknown) => (typeof v === "string" && /^https:\/\//.test(v.trim()) ? v.trim().slice(0, 300) : null);
+const cleanIds = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 60))].slice(0, 20) : []);
+
 export function cleanProvider(x: Partial<FlexProvider> | null | undefined): FlexProvider {
-  const url = typeof x?.report_url === "string" && /^https:\/\//.test(x.report_url.trim()) ? x.report_url.trim().slice(0, 300) : null;
+  const agg = x?.kind === "aggregator";
+  const seen = new Set<string>();
+  const more = agg && Array.isArray(x?.more)
+    ? x!.more.filter((a): a is FlexAggregator => !!a && typeof a === "object" && AGG_ID.test(String(a.id)) && !seen.has(a.id) && !!seen.add(a.id)).slice(0, MAX_AGGREGATORS - 1).map((a) => ({
+        id: a.id,
+        name: (typeof a.name === "string" && a.name.trim() ? a.name.trim() : "Aggregator").slice(0, 60),
+        report_url: cleanUrl(a.report_url),
+        ...(a.secret_hint ? { secret_hint: String(a.secret_hint).slice(0, 12) } : {}),
+        depot_ids: cleanIds(a.depot_ids),
+      }))
+    : [];
   return {
-    kind: x?.kind === "aggregator" ? "aggregator" : "simulated",
-    name: (typeof x?.name === "string" && x.name.trim() ? x.name.trim() : x?.kind === "aggregator" ? "Aggregator" : DEFAULT_PROVIDER.name).slice(0, 60),
-    report_url: x?.kind === "aggregator" ? url : null,
+    kind: agg ? "aggregator" : "simulated",
+    name: (typeof x?.name === "string" && x.name.trim() ? x.name.trim() : agg ? "Aggregator" : DEFAULT_PROVIDER.name).slice(0, 60),
+    report_url: agg ? cleanUrl(x?.report_url) : null,
     ...(x?.secret_hint ? { secret_hint: String(x.secret_hint).slice(0, 12) } : {}),
+    ...(agg && cleanIds(x?.depot_ids).length ? { depot_ids: cleanIds(x?.depot_ids) } : {}),
+    ...(more.length ? { more } : {}),
   };
 }
 

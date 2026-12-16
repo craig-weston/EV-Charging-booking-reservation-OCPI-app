@@ -24,7 +24,7 @@ import { handlePublicMarket } from "../market";
 import { BadReport, fleetSiteReports, reportSite } from "../sitereports";
 import { depotPlan, dispatchDepot, energyRow } from "../depot";
 import { closeEndedEvents, decide, handleFlexInbound, simulateEvent } from "../flex";
-import { PROGRAMME_LABEL } from "../../shared/energy/flex";
+import { MAIN_AGGREGATOR, aggSecretKey, aggregatorsOf, PROGRAMME_LABEL } from "../../shared/energy/flex";
 import { SMART_MODES, clearSmartCharging, requestSmartCharging } from "../emsp/smart";
 import type { SmartMode } from "../../shared/model";
 import { cleanEnergy, type DepotVisit } from "../../shared/energy/depot";
@@ -717,8 +717,19 @@ async function energyRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: str
   }
   const secrets: Record<string, string> = {};
   for (const d of config.depots) if (row.secrets?.[d.id]) secrets[d.id] = row.secrets[d.id];
-  if (row.secrets?.flex && config.flex_provider.kind === "aggregator") { secrets.flex = row.secrets.flex; config.flex_provider.secret_hint = row.config.flex_provider?.secret_hint; }
-  if (config.flex_provider.kind === "aggregator" && config.flex_provider.report_url) checkOperatorUrl(config.flex_provider.report_url, ctx, "The aggregator's report address", "https://aggregator.example/depotcharge/reports");
+  // Aggregators: each keeps its stored secret (and its hint) while it's still listed.
+  const before = aggregatorsOf(row.config.flex_provider);
+  const setHint = (id: string, h: string | undefined) => {
+    const p = config.flex_provider;
+    if (id === MAIN_AGGREGATOR) { if (h) p.secret_hint = h; else delete p.secret_hint; return; }
+    const a = p.more?.find((x) => x.id === id);
+    if (a) { if (h) a.secret_hint = h; else delete a.secret_hint; }
+  };
+  for (const a of aggregatorsOf(config.flex_provider)) {
+    const k = aggSecretKey(a.id);
+    if (row.secrets?.[k]) { secrets[k] = row.secrets[k]; setHint(a.id, before.find((x) => x.id === a.id)?.secret_hint); } else setHint(a.id, undefined);
+    if (a.report_url) checkOperatorUrl(a.report_url, ctx, `${a.name}'s report address`, "https://aggregator.example/depotcharge/reports");
+  }
   // Truck data (rFMS): the password or client secret is sealed like the others.
   const tel = config.telematics?.kind === "rfms" ? config.telematics.rfms : undefined;
   if (tel) {
@@ -735,13 +746,15 @@ async function energyRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: str
     if (v && tel) { secrets.telematics = (await sealSecret(v, ctx.env.DATA_ENCRYPTION_KEY))!; tel.secret_hint = hint(v) ?? ""; }
     else { delete secrets.telematics; if (tel) delete tel.secret_hint; }
   }
-  if (b.secrets && "flex" in b.secrets) {
-    const v = (b.secrets.flex ?? "").toString().trim().slice(0, 500);
-    if (v) { secrets.flex = (await sealSecret(v, ctx.env.DATA_ENCRYPTION_KEY))!; config.flex_provider.secret_hint = hint(v) ?? ""; }
-    else { delete secrets.flex; delete config.flex_provider.secret_hint; }
+  for (const a of aggregatorsOf(config.flex_provider)) {
+    const k = aggSecretKey(a.id);
+    if (!b.secrets || !(k in b.secrets)) continue;
+    const v = (b.secrets[k] ?? "").toString().trim().slice(0, 500);
+    if (v) { secrets[k] = (await sealSecret(v, ctx.env.DATA_ENCRYPTION_KEY))!; setHint(a.id, hint(v) ?? ""); }
+    else { delete secrets[k]; setHint(a.id, undefined); }
   }
   for (const [depotId, value] of Object.entries(b.secrets ?? {})) {
-    if (depotId === "flex" || depotId === "telematics") continue;
+    if (depotId === "flex" || depotId.startsWith("flex:") || depotId === "telematics") continue;
     const d = config.depots.find((x) => x.id === depotId);
     if (!d) continue;
     if (value === null || value === "") { delete secrets[depotId]; if (d.control.kind === "citrineos") delete d.control.token_hint; if (d.control.kind === "webhook") delete d.control.secret_hint; continue; }

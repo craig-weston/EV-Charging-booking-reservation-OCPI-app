@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Poin
 import type { DepotDispatch, EnergyState } from "../../shared/model";
 import { cleanEnergy, newDepot, type Depot, type DepotGoal, type DepotVisit, type EnergyConfig } from "../../shared/energy/depot";
 import { carbonBand } from "../../shared/energy/carbon";
-import { PROGRAMME_LABEL, type FlexEvent, type FlexProgramme } from "../../shared/energy/flex";
+import { MAIN_AGGREGATOR, MAX_AGGREGATORS, PROGRAMME_LABEL, aggSecretKey, aggregatorsOf, coversDepot, newAggregatorId, splitRef, type FlexAggregator, type FlexEvent, type FlexProgramme } from "../../shared/energy/flex";
 import type { DepotPlanView, PlanVisitView } from "../../server/depot";
 import { cannotCharge, type ChargerNow } from "../../shared/energy/chargers";
 import { useApp } from "../app/state";
@@ -705,8 +705,8 @@ function FlexBody({ depot, events, provider, now, canDecide, isOwner, onSettings
   }
   return (
     <div className="stack gap-12">
-      <p className="xs muted" style={{ margin: 0 }}>Events come from {provider.name || "your aggregator"}. {depot.flex.auto_accept ? "Events this depot can deliver are accepted automatically." : "You decide on each one."}</p>
-      {upcoming.length > 0 ? <ul className="flex-list">{upcoming.map((e) => <FlexRow key={e.id} e={e} now={now} busy={deciding === e.id} canDecide={canDecide} onAct={onDecide} />)}</ul> : <p className="small muted" style={{ margin: 0 }}>No events coming up.</p>}
+      <p className="xs muted" style={{ margin: 0 }}>Events come from {provider.kind === "simulated" ? provider.name : listNames(aggregatorsOf(provider).filter((a) => coversDepot(a, depot.id)).map((a) => a.name)) || "your aggregator"}. {depot.flex.auto_accept ? "Events this depot can deliver are accepted automatically." : "You decide on each one."}</p>
+      {upcoming.length > 0 ? <ul className="flex-list">{upcoming.map((e) => <FlexRow key={e.id} e={e} now={now} busy={deciding === e.id} canDecide={canDecide} onAct={onDecide} via={viaName(provider, e)} />)}</ul> : <p className="small muted" style={{ margin: 0 }}>No events coming up.</p>}
       {provider.kind === "simulated" && canDecide && (
         <div className="flex-sim">
           <select className="select" aria-label="Kind of event" value={kind} onChange={(x) => setKind(x.target.value as typeof kind)}>
@@ -720,14 +720,23 @@ function FlexBody({ depot, events, provider, now, canDecide, isOwner, onSettings
       {past.length > 0 && (
         <details className="flex-past">
           <summary className="small">Earlier events ({past.length})</summary>
-          <ul className="flex-list">{past.map((e) => <FlexRow key={e.id} e={e} now={now} busy={false} canDecide={false} onAct={onDecide} />)}</ul>
+          <ul className="flex-list">{past.map((e) => <FlexRow key={e.id} e={e} now={now} busy={false} canDecide={false} onAct={onDecide} via={viaName(provider, e)} />)}</ul>
         </details>
       )}
     </div>
   );
 }
 
-function FlexRow({ e, now, busy, canDecide, onAct }: { e: FlexEvent; now: Date; busy: boolean; canDecide: boolean; onAct(e: FlexEvent, accept: boolean): void }) {
+/** "A", "A and B", "A, B and C". */
+const listNames = (names: string[]) => (names.length < 2 ? names[0] ?? "" : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+/** The aggregator an event came from, named only when the fleet has more than one. */
+function viaName(provider: EnergyConfig["flex_provider"], e: FlexEvent): string | null {
+  const all = aggregatorsOf(provider);
+  if (all.length < 2 || e.source !== "aggregator") return null;
+  return all.find((a) => a.id === splitRef(e.provider_event_id).aggregator)?.name ?? null;
+}
+
+function FlexRow({ e, now, busy, canDecide, onAct, via }: { e: FlexEvent; now: Date; busy: boolean; canDecide: boolean; onAct(e: FlexEvent, accept: boolean): void; via?: string | null }) {
   const st = STATUS_LABEL[e.status];
   const a = new Date(e.start_at), b = new Date(e.end_at);
   const hours = (b.getTime() - a.getTime()) / 3_600_000;
@@ -736,7 +745,7 @@ function FlexRow({ e, now, busy, canDecide, onAct }: { e: FlexEvent; now: Date; 
     <li className={`flex-row ${e.direction}`}>
       <span className="fr-icon" aria-hidden="true"><Icon name={e.direction === "down" ? "trendDown" : "trendUp"} /></span>
       <div className="fr-main">
-        <div><b>{e.direction === "down" ? "Ease off" : "Charge more"}</b> · {when(e.start_at, now)}–{fmtTime(b, TZ)} <span className="muted small">· {PROGRAMME_LABEL[e.programme as FlexProgramme]}</span></div>
+        <div><b>{e.direction === "down" ? "Ease off" : "Charge more"}</b> · {when(e.start_at, now)}–{fmtTime(b, TZ)} <span className="muted small">· {PROGRAMME_LABEL[e.programme as FlexProgramme]}{via ? ` via ${via}` : ""}</span></div>
         <div className="xs muted">
           £{N0.format(e.price_per_mwh)}/MWh
           {e.committed_kw ? ` · ${e.direction === "down" ? `${N0.format(e.committed_kw)} kW less (from ${N0.format(e.baseline_kw ?? 0)} kW)` : `${N0.format(e.committed_kw)} kW extra`}, every truck still ready` : ""}
@@ -927,7 +936,8 @@ function DepotSettings({ energy, depotId, focus, onClose, onSaved }: { energy: E
   const [cfg, setCfg] = useState<EnergyConfig>(() => (energy.config.depots.length ? structuredClone(energy.config) : { ...energy.config, depots: [newDepot("Main depot")] }));
   const [id, setId] = useState(depotId ?? cfg.depots[0].id);
   const [secret, setSecret] = useState("");
-  const [flexSecret, setFlexSecret] = useState("");
+  // New signing secrets typed in, by aggregator id.
+  const [flexSecrets, setFlexSecrets] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const d = cfg.depots.find((x) => x.id === id) ?? cfg.depots[0];
@@ -946,7 +956,7 @@ function DepotSettings({ energy, depotId, focus, onClose, onSaved }: { energy: E
       const clean = cleanEnergy(cfg);
       const secrets: Record<string, string> = {};
       if (secret) secrets[d.id] = secret;
-      if (flexSecret) secrets.flex = flexSecret;
+      for (const a of aggregatorsOf(clean.flex_provider)) if (flexSecrets[a.id]) secrets[aggSecretKey(a.id)] = flexSecrets[a.id];
       const e = await api<EnergyView>("PUT", `/fleets/${fleetId}/energy`, { config: clean, secrets: Object.keys(secrets).length ? secrets : undefined });
       toast(setup ? "Depot set up: add your trucks to see the plan" : "Settings saved");
       onSaved(e, d.id);
@@ -1072,15 +1082,7 @@ function DepotSettings({ energy, depotId, focus, onClose, onSaved }: { energy: E
                   options={[{ value: "simulated", label: "Simulated (try it out)" }, { value: "aggregator", label: "Your aggregator" }]} />
               </div>
               {cfg.flex_provider.kind === "aggregator" && (
-                <>
-                  <p className="small muted" style={{ margin: 0 }}>Your flexibility aggregator holds the scheme registrations and sends events here. Give them the address below and agree a signing secret. Commitments and delivery reports go to their address.</p>
-                  <div className="field"><span className="label">Your event address (for the aggregator)</span><code className="copyable">{typeof location !== "undefined" ? location.origin : ""}/api/flex/{fleetId}/events</code></div>
-                  <div className="two" style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 12 }}>
-                    <Field label="Aggregator">{(fid) => <input id={fid} className="input" placeholder="e.g. Axle Energy" value={cfg.flex_provider.name} onChange={(e) => setCfg({ ...cfg, flex_provider: { ...cfg.flex_provider, name: e.target.value } })} />}</Field>
-                    <Field label="Their report address">{(fid) => <input id={fid} className="input" placeholder="https://aggregator.example/reports" value={cfg.flex_provider.report_url ?? ""} onChange={(e) => setCfg({ ...cfg, flex_provider: { ...cfg.flex_provider, report_url: e.target.value } })} />}</Field>
-                  </div>
-                  <Field label="Signing secret" hint={energy.has_secret.flex ? `Saved (ending ${cfg.flex_provider.secret_hint ?? "…"}). Type a new one to replace it.` : "Both sides sign with it (HMAC-SHA256). Stored encrypted."}>{(fid) => <input id={fid} className="input" type="password" autoComplete="off" value={flexSecret} onChange={(e) => setFlexSecret(e.target.value)} />}</Field>
-                </>
+                <Aggregators cfg={cfg} setCfg={setCfg} fleetId={fleetId} hasSecret={(id) => !!energy.has_secret[aggSecretKey(id)]} secrets={flexSecrets} setSecret={(id, v) => setFlexSecrets({ ...flexSecrets, [id]: v })} />
               )}
             </Adv>
 
@@ -1117,5 +1119,49 @@ function DepotSettings({ energy, depotId, focus, onClose, onSaved }: { energy: E
         {!setup && <button className="btn sm ghost" style={{ alignSelf: "flex-start" }} onClick={() => { const nd = newDepot(`Depot ${cfg.depots.length + 1}`); setCfg({ ...cfg, depots: [...cfg.depots, nd] }); setId(nd.id); }}><Icon name="plus" size="sm" />Add another depot</button>}
       </div>
     </Drawer>
+  );
+}
+
+/** The fleet's aggregators: each has its own signing secret, report address and depots. Events can
+ *  come from all of them; overlapping events only ever commit what's left after the others. */
+function Aggregators({ cfg, setCfg, fleetId, hasSecret, secrets, setSecret }: {
+  cfg: EnergyConfig; setCfg(c: EnergyConfig): void; fleetId: string | null; hasSecret(id: string): boolean; secrets: Record<string, string>; setSecret(id: string, v: string): void;
+}) {
+  const p = cfg.flex_provider;
+  const all = aggregatorsOf(p);
+  const update = (id: string, patch: Partial<FlexAggregator>) => {
+    if (id === MAIN_AGGREGATOR) {
+      const { depot_ids, ...rest } = patch;
+      setCfg({ ...cfg, flex_provider: { ...p, ...rest, ...(depot_ids ? { depot_ids } : {}) } });
+    } else setCfg({ ...cfg, flex_provider: { ...p, more: (p.more ?? []).map((a) => (a.id === id ? { ...a, ...patch } : a)) } });
+  };
+  const add = () => setCfg({ ...cfg, flex_provider: { ...p, more: [...(p.more ?? []), { id: newAggregatorId(), name: "", report_url: null, depot_ids: [] }] } });
+  const remove = (id: string) => setCfg({ ...cfg, flex_provider: { ...p, more: (p.more ?? []).filter((a) => a.id !== id) } });
+  return (
+    <>
+      <p className="small muted" style={{ margin: 0 }}>Flexibility aggregators hold the scheme registrations and send events here. Give each one the address below and agree a signing secret with it: the secret tells us which aggregator sent an event, and its commitments and delivery reports go back to that aggregator. With more than one, a depot can take part in national and local schemes at once; an event only ever commits what's left after the others.</p>
+      <div className="field"><span className="label">Your event address (the same for every aggregator)</span><code className="copyable">{typeof location !== "undefined" ? location.origin : ""}/api/flex/{fleetId}/events</code></div>
+      {all.map((a, i) => (
+        <fieldset key={a.id} className="en-agg">
+          <legend className="small"><b>{a.name || (i === 0 ? "Aggregator" : `Aggregator ${i + 1}`)}</b></legend>
+          <div className="two" style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 12 }}>
+            <Field label="Name">{(fid) => <input id={fid} className="input" placeholder="e.g. Axle Energy" value={a.name} onChange={(e) => update(a.id, { name: e.target.value })} />}</Field>
+            <Field label="Their report address">{(fid) => <input id={fid} className="input" placeholder="https://aggregator.example/reports" value={a.report_url ?? ""} onChange={(e) => update(a.id, { report_url: e.target.value })} />}</Field>
+          </div>
+          <Field label="Signing secret" hint={hasSecret(a.id) ? `Saved (ending ${a.secret_hint ?? "…"}). Type a new one to replace it.` : "Both sides sign with it (HMAC-SHA256). Stored encrypted. Use a different one for each aggregator."}>{(fid) => <input id={fid} className="input" type="password" autoComplete="off" value={secrets[a.id] ?? ""} onChange={(e) => setSecret(a.id, e.target.value)} />}</Field>
+          {cfg.depots.length > 1 && (
+            <div className="field">
+              <span className="label">Sends events for</span>
+              <label className="small row gap-6"><input type="checkbox" checked={!a.depot_ids.length} onChange={(e) => update(a.id, { depot_ids: e.target.checked ? [] : [cfg.depots[0].id] })} />Every depot</label>
+              {a.depot_ids.length > 0 && cfg.depots.map((dd) => (
+                <label key={dd.id} className="small row gap-6"><input type="checkbox" checked={a.depot_ids.includes(dd.id)} onChange={(e) => { const ids = e.target.checked ? [...a.depot_ids, dd.id] : a.depot_ids.filter((x) => x !== dd.id); update(a.id, { depot_ids: ids.length ? ids : [] }); }} />{dd.name}</label>
+              ))}
+            </div>
+          )}
+          {a.id !== MAIN_AGGREGATOR && <div><button type="button" className="btn sm ghost" onClick={() => remove(a.id)}><Icon name="trash" size="sm" />Remove {a.name || "this aggregator"}</button></div>}
+        </fieldset>
+      ))}
+      {all.length < MAX_AGGREGATORS && <div><button type="button" className="btn sm" onClick={add}><Icon name="plus" size="sm" />Add another aggregator</button></div>}
+    </>
   );
 }
