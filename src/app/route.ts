@@ -4,13 +4,24 @@
 import { useEffect, useState } from "react";
 import type { Vehicle } from "../../shared/model";
 import type { TruckRoute } from "../../server/routing";
+import { townNamed, type Place } from "./place";
 
 export type { TruckRoute };
 
 /** The route query for a truck: its size decides which roads it can use. */
-export function routeQuery(from: string, to: string, v: Pick<Vehicle, "vehicle_type" | "height_cm" | "width_cm" | "length_cm" | "gross_weight_kg" | "dangerous_goods">): string {
+/** A place for the route query: a town by name, anything else as a point with its name as the label. */
+function placeParams(q: URLSearchParams, which: "from" | "to", p: string | Place) {
+  if (typeof p === "string") { q.set(which, p); return; }
+  q.set(which, p.name);
+  if (!townNamed(p.name)) q.set(`${which}_ll`, `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`);
+}
+
+export function routeQuery(from: string | Place, to: string | Place, v: Pick<Vehicle, "vehicle_type" | "height_cm" | "width_cm" | "length_cm" | "gross_weight_kg" | "dangerous_goods">): string {
   const kind = v.vehicle_type === "VAN" ? "van" : v.vehicle_type === "BUS" ? "bus" : "hgv";
-  const q = new URLSearchParams({ from, to, kind });
+  const q = new URLSearchParams();
+  placeParams(q, "from", from);
+  placeParams(q, "to", to);
+  q.set("kind", kind);
   if (kind !== "van") {
     if (v.height_cm) q.set("h", (v.height_cm / 100).toFixed(1));
     if (v.width_cm) q.set("w", (v.width_cm / 100).toFixed(2));
@@ -43,10 +54,11 @@ function load(origin: string, query: string): Promise<{ route: TruckRoute | null
   return p;
 }
 
-/** The lorry route between two of the planner's places for this truck: null while loading, or
- *  when there isn't one (then `note` may say why). */
-export function useTruckRoute(origin: string | undefined, from: string, to: string, vehicle: Vehicle | null): { route: TruckRoute | null; note: string | null; loading: boolean } {
-  const query = vehicle && from !== to ? routeQuery(from, to, vehicle) : null;
+/** The lorry route between two places for this truck: null while loading, or when there isn't one
+ *  (then `note` may say why). */
+export function useTruckRoute(origin: string | undefined, from: Place | null, to: Place | null, vehicle: Vehicle | null): { route: TruckRoute | null; note: string | null; loading: boolean } {
+  const same = !!from && !!to && from.lat === to.lat && from.lon === to.lon;
+  const query = vehicle && from && to && !same ? routeQuery(from, to, vehicle) : null;
   const [state, setState] = useState<{ query: string | null; route: TruckRoute | null; note: string | null }>({ query: null, route: null, note: null });
   useEffect(() => {
     if (!origin || !query) return;

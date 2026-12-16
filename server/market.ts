@@ -16,6 +16,7 @@ import { parseElexonMid, parseFeed, parseOctopusRates, validProduct, OCTOPUS_REG
 import { outcode } from "../shared/energy/carbon";
 import { carbonFor } from "./energy";
 import { RouteUnavailable, truckRoute } from "./routing";
+import { PlaceNotFound, findPlace } from "./places";
 import { siteTallies } from "./sitereports";
 import { handlePlate } from "./plates";
 import { handleTripAsk, type TripAskEnv } from "./tripask";
@@ -137,7 +138,7 @@ async function openSites(d: MarketDeps): Promise<Response> {
   }
 }
 
-/** GET /api/public/{prices,region,carbon,sites}: public data, cached; no account needed. */
+/** GET /api/public/{prices,region,carbon,sites,route,place}: public data, cached; no account needed. */
 export async function handlePublicMarket(req: Request, d: MarketDeps): Promise<Response> {
   // Number-plate lookup (server/plates.ts) is a POST, so plates stay out of URLs.
   if (/^\/api\/public\/plate\/?$/.test(new URL(req.url).pathname)) return handlePlate(req, d);
@@ -155,6 +156,15 @@ export async function handlePublicMarket(req: Request, d: MarketDeps): Promise<R
       return json(await truckRoute(d, url.searchParams), 200, 7 * 86400);
     } catch (e) {
       if (e instanceof RouteUnavailable) return json({ message: e.message }, e.status);
+      throw e;
+    }
+  }
+  // Any UK place for the trip planners: a postcode or place name (server/places.ts), kept a month.
+  if (what === "place") {
+    try {
+      return json(await findPlace(d, url.searchParams.get("q")), 200, 30 * 86400);
+    } catch (e) {
+      if (e instanceof PlaceNotFound) return json({ message: e.message }, e.status);
       throw e;
     }
   }

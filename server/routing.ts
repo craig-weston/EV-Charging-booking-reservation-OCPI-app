@@ -4,9 +4,12 @@
 // length limits, and (for dangerous goods) roads closed to hazardous loads. Vans use the car profile.
 //
 //   GET /api/public/route?from={place}&to={place}&h={m}&w={m}&l={m}&t={tonnes}&hz={0|1}&kind={hgv|bus|van}
+//                         [&from_ll={lat},{lon}&to_ll={lat},{lon}]
 //
-// Places are the planner's named places (src/map/ukmap.ts CITIES); dimensions are rounded, so the
-// same truck on the same run is one cached route. Routes are kept for a week (in this isolate and in
+// Places are the planner's named towns (src/map/ukmap.ts CITIES), or any UK point given as from_ll /
+// to_ll (found with /api/public/place: a postcode or place name; `from`/`to` are then its label).
+// Points are rounded to about 100 m and dimensions are rounded, so the same truck on the same run
+// is one cached route. Routes are kept for a week (in this isolate and in
 // the store), to stay well inside the free quota. Without ORS_API_KEY the answer is 503 and the
 // planner falls back to its straight-line estimate, saying so. The in-browser demo on a real
 // deployment asks that deployment's endpoint (MarketDeps.marketUrl), like prices and carbon.
@@ -14,6 +17,7 @@ import type { Ctx } from "./context";
 import type { MarketDeps } from "./market";
 import { CITIES } from "../src/map/ukmap";
 import { getLive } from "./livekeys";
+import { inUk } from "./places";
 
 const ORS = "https://api.heigit.org/openrouteservice/v2/directions";
 const KEEP_MS = 7 * 24 * 3_600_000;
@@ -63,8 +67,22 @@ export function cleanSize(q: URLSearchParams): TruckSize {
   };
 }
 
-const place = (name: string | null) => CITIES.find((c) => c.name.toLowerCase() === (name ?? "").trim().toLowerCase()) ?? null;
-const keyOf = (from: string, to: string, s: TruckSize) => `routes/${[from, to, s.kind, s.height ?? "", s.width ?? "", s.length ?? "", s.weight ?? "", s.hazmat ? 1 : 0].join("|").toLowerCase().replace(/[^a-z0-9|.-]/g, "")}`;
+export interface RoutePlace { name: string; lat: number; lon: number; /** Given as a point, not a named town. */ point?: boolean }
+
+/** A named town, or a UK point ("lat,lon", rounded to about 100 m) with a label. */
+export function routePlace(name: string | null, ll: string | null): RoutePlace | null {
+  if (ll != null && ll !== "") {
+    const m = /^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,2}(?:\.\d+)?)$/.exec(ll.trim());
+    if (!m) return null;
+    const lat = Number(Number(m[1]).toFixed(3)), lon = Number(Number(m[2]).toFixed(3));
+    if (!inUk(lat, lon)) return null;
+    return { name: (name ?? "").trim().slice(0, 80) || `${lat},${lon}`, lat, lon, point: true };
+  }
+  const c = CITIES.find((x) => x.name.toLowerCase() === (name ?? "").trim().toLowerCase());
+  return c ? { name: c.name, lat: c.lat, lon: c.lon } : null;
+}
+const at = (p: RoutePlace) => (p.point ? `${p.lat},${p.lon}` : p.name);
+const keyOf = (from: RoutePlace, to: RoutePlace, s: TruckSize) => `routes/${[at(from), at(to), s.kind, s.height ?? "", s.width ?? "", s.length ?? "", s.weight ?? "", s.hazmat ? 1 : 0].join("|").toLowerCase().replace(/[^a-z0-9|.,-]/g, "")}`;
 
 const memory = new Map<string, { at: number; route: TruckRoute }>();
 
@@ -107,13 +125,13 @@ export class RouteUnavailable extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-async function fromOrs(d: MarketDeps, key: string, from: (typeof CITIES)[number], to: (typeof CITIES)[number], size: TruckSize): Promise<TruckRoute> {
+async function fromOrs(d: MarketDeps, key: string, from: RoutePlace, to: RoutePlace, size: TruckSize): Promise<TruckRoute> {
   const profile = size.kind === "van" ? "driving-car" : "driving-hgv";
   const restrictions = Object.fromEntries(Object.entries({ height: size.height, width: size.width, length: size.length, weight: size.weight, hazmat: size.hazmat }).filter(([, v]) => v != null));
   const body = {
     coordinates: [[from.lon, from.lat], [to.lon, to.lat]],
-    // A place's centre may sit off the road network: look up to 5 km around it.
-    radiuses: [5000, 5000],
+    // A town's centre may sit off the road network: look up to 5 km around it (a postcode: 2 km).
+    radiuses: [from.point ? 2000 : 5000, to.point ? 2000 : 5000],
     instructions: false,
     ...(profile === "driving-hgv" ? { options: { vehicle_type: size.kind === "bus" ? "bus" : "hgv", ...(Object.keys(restrictions).length ? { profile_params: { restrictions } } : {}) } } : {}),
   };
@@ -139,17 +157,18 @@ async function fromOrs(d: MarketDeps, key: string, from: (typeof CITIES)[number]
 
 /** The route for a truck between two of the planner's places. */
 export async function truckRoute(d: MarketDeps & { env?: { ORS_API_KEY?: string }; store?: Ctx["store"] }, q: URLSearchParams): Promise<TruckRoute> {
-  const from = place(q.get("from")), to = place(q.get("to"));
-  if (!from || !to || from === to) throw new RouteUnavailable("Choose two of the planner's places", 400);
+  const from = routePlace(q.get("from"), q.get("from_ll")), to = routePlace(q.get("to"), q.get("to_ll"));
+  if (!from || !to) throw new RouteUnavailable("Choose two places in the UK: towns on the map, or places found by postcode", 400);
+  if (from.lat === to.lat && from.lon === to.lon) throw new RouteUnavailable("Choose two different places", 400);
   const size = cleanSize(q);
-  const key = keyOf(from.name, to.name, size);
+  const key = keyOf(from, to, size);
   const now = d.now().getTime();
   const hit = memory.get(key);
   if (hit && now - hit.at < KEEP_MS) return hit.route;
   if (d.mode !== "live") {
     // The demo: ask the deployment it runs on (no key in the browser).
     if (!d.marketUrl) throw new RouteUnavailable("Real lorry routes aren't available here", 503);
-    const qs = new URLSearchParams({ from: from.name, to: to.name, kind: size.kind, ...(size.height ? { h: String(size.height) } : {}), ...(size.width ? { w: String(size.width) } : {}), ...(size.length ? { l: String(size.length) } : {}), ...(size.weight ? { t: String(size.weight) } : {}), ...(size.hazmat ? { hz: "1" } : {}) });
+    const qs = new URLSearchParams({ from: from.name, to: to.name, ...(from.point ? { from_ll: `${from.lat},${from.lon}` } : {}), ...(to.point ? { to_ll: `${to.lat},${to.lon}` } : {}), kind: size.kind, ...(size.height ? { h: String(size.height) } : {}), ...(size.width ? { w: String(size.width) } : {}), ...(size.length ? { l: String(size.length) } : {}), ...(size.weight ? { t: String(size.weight) } : {}), ...(size.hazmat ? { hz: "1" } : {}) });
     let res: Response;
     try { res = await d.transport(new Request(`${d.marketUrl.replace(/\/+$/, "")}/api/public/route?${qs}`)); } catch { throw new RouteUnavailable("Real lorry routes aren't available here", 503); }
     const j = await res.json().catch(() => null) as { data?: TruckRoute; error?: { message?: string } } | null;
