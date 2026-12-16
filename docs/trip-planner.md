@@ -3,6 +3,25 @@
 **Book → Plan a trip** works out charging stops for a long run. It lines them up with the driver's
 45-minute breaks, finds a bookable slot at each stop, and books them all in one go.
 
+## Where from and where to
+
+Type into **From** and **To**:
+
+- **a town**, which the box suggests from the map's towns;
+- **a postcode**: a full one like `NN4 7AB`, for a depot's gate, or just the first half like `DN4`;
+- **a place name**: a village, an estate or a road.
+
+Postcodes and place names are looked up on [postcodes.io](https://postcodes.io). It's free, needs
+no key, and uses Ordnance Survey and ONS open data. The box shows the place it found (for example
+"NN4 7AB, West Northamptonshire"), or why it couldn't find one. The public map's trip planner does
+the same with places typed in plain English. It tries the map's towns first, then postcodes and
+place names, then charging sites' names.
+
+Lookups go through `GET /api/public/place?q=…`, which returns `{ name, lat, lon, source }`. Answers
+are kept for 30 days, at the edge and in the Worker. Places outside the UK are refused. The
+in-browser demo asks the deployment it runs on. The static preview has no server, so it offers the
+towns only.
+
 ## Routes
 
 The trip follows a real lorry route when the deployment has a free OpenRouteService key. The route
@@ -40,7 +59,8 @@ The Worker asks OpenRouteService through `GET /api/public/route`, with these par
 
 | Parameter | What it is |
 |---|---|
-| `from`, `to` | Two of the planner's place names |
+| `from`, `to` | Two of the map's towns, or labels for the points below |
+| `from_ll`, `to_ll` | Optional: a place found by postcode or name, as `lat,lon` |
 | `kind` | `hgv`, `bus` or `van` |
 | `h`, `w`, `l` | Height, width and length, in metres |
 | `t` | Gross weight, in tonnes |
@@ -48,11 +68,12 @@ The Worker asks OpenRouteService through `GET /api/public/route`, with these par
 
 How requests are kept low:
 
-- Sizes are rounded, so the same truck on the same run is one route.
+- Sizes are rounded, and points are rounded to about 100 m, so the same truck on the same run is
+  one route.
 - Each route is kept for a week, at the edge and in the Worker.
 - A planner uses a handful of requests a day, well inside the free plan's daily allowance.
 - The endpoint is rate limited like the other public endpoints.
-- Only the planner's named places are accepted, so it can't be used as a general routing service.
+- Only places in the UK are accepted.
 
 The in-browser demo asks the deployment it's running on, so demo visitors see real routes too
 when the deployment has a key.

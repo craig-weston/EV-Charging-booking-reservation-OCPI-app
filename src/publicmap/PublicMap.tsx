@@ -1,6 +1,8 @@
 // The public charging map (/map): every public charging site from operators' open data on a street
 // map, with search, filters, a list of what's in view and each site's details. "Book a slot" opens
 // the app, which asks people to sign in first. No account is needed to look.
+import { lookupPlace } from "../app/place";
+import { routeQuery } from "../app/route";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { cleanOpenSites, type OpenSite, type OpenSitesFile } from "../../shared/opendata/sites";
 import { CITIES } from "../map/ukmap";
@@ -799,14 +801,13 @@ function CountUp({ n }: { n: number }) {
 }
 
 /**
- * A real lorry route for this truck between two of the map's towns (server/routing.ts, needs
- * ORS_API_KEY on the deployment), or null: then the planner uses its straight-line estimate.
+ * A real lorry route for this truck between two places (server/routing.ts, needs ORS_API_KEY on the
+ * deployment): towns by name, other places as points. Null: the planner uses its straight-line estimate.
  */
-async function lorryRoute(from: string, to: string, truck: TruckLike): Promise<RoadRoute | null> {
-  const named = (n: string) => CITIES.some((c) => c.name === n);
-  if (!named(from) || !named(to) || from === to) return null;
+async function lorryRoute(from: Place, to: Place, truck: TruckLike): Promise<RoadRoute | null> {
+  if (from.lat === to.lat && from.lon === to.lon) return null;
   const sp = specOf(truck);
-  const q = new URLSearchParams({ from, to, kind: "hgv", h: (sp.height_cm / 100).toFixed(1), l: (sp.length_cm / 100).toFixed(1), t: String(Math.round(sp.weight_kg / 1000)) });
+  const q = new URLSearchParams(routeQuery(from, to, { vehicle_type: "TRUCK_WITH_TRAILER", height_cm: sp.height_cm, width_cm: null, length_cm: sp.length_cm, gross_weight_kg: sp.weight_kg, dangerous_goods: false }));
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 9000);
   try {
@@ -814,6 +815,17 @@ async function lorryRoute(from: string, to: string, truck: TruckLike): Promise<R
     const j = (await r.json().catch(() => null)) as { data?: RoadRoute } | null;
     return r.ok && j?.data && j.data.line?.length >= 2 && j.data.km > 0 ? { line: j.data.line, km: j.data.km, minutes: j.data.minutes } : null;
   } catch { return null; } finally { clearTimeout(timer); }
+}
+
+/** Where a trip starts or ends: one of the map's towns, else a postcode or place name (postcodes.io,
+ *  through this site), else a charging site's town or name. */
+async function findTripPlace(text: string, sites: OpenSite[]): Promise<{ place: Place | null; note: string | null }> {
+  const town = resolvePlace(text, CITIES, []);
+  if (town) return { place: town, note: null };
+  const found = await lookupPlace(location.origin, text);
+  if (found.place) return { place: { name: found.place.name, lat: found.place.lat, lon: found.place.lon }, note: null };
+  const site = resolvePlace(text, [], sites);
+  return site ? { place: site, note: null } : { place: null, note: found.note };
 }
 
 /** Plan a trip in plain English: where to charge and when, for this truck, timed with drivers' breaks. */
@@ -843,10 +855,11 @@ function TripPlanner({ sites, tallies, truck, onPlan, onPick }: { sites: OpenSit
     a ??= parseTripText(text);
     setBusy(false);
     if (!a) { setMsg("I couldn't tell where from and where to. Try: Leeds to Southampton, leaving 6am with 70%."); return; }
-    const from = resolvePlace(a.from, CITIES, sites), to = resolvePlace(a.to, CITIES, sites);
-    if (!from || !to) { setMsg(`I couldn't find ${!from ? a.from : a.to} on the map. Try a nearby town or city.`); return; }
     setBusy(true);
-    const route = await lorryRoute(from.name, to.name, truck);
+    const [f, t2] = await Promise.all([findTripPlace(a.from, sites), findTripPlace(a.to, sites)]);
+    const from = f.place, to = t2.place;
+    if (!from || !to) { setBusy(false); setMsg(`I couldn't find ${!from ? a.from : a.to}. Try a postcode or a nearby town.`); return; }
+    const route = await lorryRoute(from, to, truck);
     setBusy(false);
     setAsk(a);
     setReq({ from, to, depart: departAt(a.depart), socPct: a.battery_pct ?? 80, route });
