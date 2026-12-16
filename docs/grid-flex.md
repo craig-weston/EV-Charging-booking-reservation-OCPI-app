@@ -40,16 +40,38 @@ sent to chargers follow them.
 For the fleet as a whole, events come from either:
 
 - **Simulated:** for trying it out, with a "Try an event" button on the page;
-- **Your aggregator:** their name, their report address and a signing secret, sealed with
+- **Your aggregators** (one or more): each with a name, a report address and a signing secret, sealed with
   `DATA_ENCRYPTION_KEY`.
 
 Platform admins set the fleets' share of payments (default 80%) on the Network page, next to the
 margin.
 
+## Several aggregators
+
+A fleet can work with up to five aggregators. For example, one for NESO's Demand Flexibility
+Service and one for the local network operator's scheme, so a depot can take part in both. In
+**Depot settings → Grid flexibility**, choose **Add another aggregator**. Each one has:
+
+- **its own signing secret.** All aggregators post to the same event address, and the signature
+  tells us which one sent the event;
+- **its own report address.** Commitments and delivery reports for its events go only to it;
+- **the depots it covers**, or every depot. An event for a depot it doesn't cover is refused with
+  403.
+
+What happens with several aggregators:
+
+- **Overlapping events:** each event is assessed with the depot's already-accepted events in place,
+  so a second event in the same window only commits what's left. Every truck still leaves ready.
+- **Event ids:** two aggregators can use the same event ids. Each aggregator only ever sees its own
+  ids, and can only settle its own events.
+- **Depot page:** events show which aggregator they came from.
+
+The first aggregator keeps the settings it had before, so nothing changes for a fleet with one.
+
 ## Aggregator API
 
 Every request and report is JSON, signed `Depotcharge-Signature: t=<unix>,v1=<hex>`. That's an
-HMAC-SHA256 of `${t}.${body}` with the fleet's flex secret, the same scheme as fleet webhooks
+HMAC-SHA256 of `${t}.${body}` with that aggregator's signing secret, the same scheme as fleet webhooks
 (`docs/webhooks.md`). Requests more than 5 minutes old are refused.
 
 **Offer an event**
@@ -100,5 +122,4 @@ with an accountant.
 
 - Delivery is estimated from the plan, not metered; live meter values from the charger management
   system aren't read back yet.
-- One aggregator per fleet.
 - Data lives in `flex_events` (migration `20261104000000_grid_flex.sql`).

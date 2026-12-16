@@ -11,7 +11,7 @@
 import type { Ctx } from "./context";
 import type { FleetEnergyRow } from "../shared/model";
 import type { Depot } from "../shared/energy/depot";
-import { MIN_COMMIT_KW, PROGRAMME_LABEL, flexPayment, hoursOf, newEvent, type FlexDirection, type FlexEvent, type FlexProgramme } from "../shared/energy/flex";
+import { MIN_COMMIT_KW, PROGRAMME_LABEL, aggSecretKey, aggregatorsOf, coversDepot, eventRef, flexPayment, hoursOf, newEvent, splitRef, type FlexAggregator, type FlexDirection, type FlexEvent, type FlexProgramme } from "../shared/energy/flex";
 import { depotInputs, energyRow, planFromInputs, type PlanInputs } from "./depot";
 import { hmacHex, signature } from "./webhooks";
 import { fleetTelemetry } from "./telematics";
@@ -73,13 +73,17 @@ export function assessEvent(inputs: PlanInputs, accepted: FlexEvent[], ev: FlexE
   return { committed_kw: extra, cap_kw: null, baseline_kw: Math.round(base), reason: null };
 }
 
+/** Tells the aggregator that sent the event (signed with its secret, to its report address). */
 async function report(ctx: Ctx, row: FleetEnergyRow, type: string, ev: FlexEvent): Promise<void> {
-  const p = row.config.flex_provider;
-  if (p.kind !== "aggregator" || !p.report_url) return;
-  const secret = row.secrets.flex ? await openSecret(row.secrets.flex, ctx.env.DATA_ENCRYPTION_KEY, ctx.env.DATA_ENCRYPTION_KEY_PREVIOUS) : null;
+  if (ev.source !== "aggregator") return;
+  const ref = splitRef(ev.provider_event_id);
+  const p = aggregatorsOf(row.config.flex_provider).find((a) => a.id === ref.aggregator);
+  if (!p?.report_url) return;
+  const sealed = row.secrets[aggSecretKey(p.id)];
+  const secret = sealed ? await openSecret(sealed, ctx.env.DATA_ENCRYPTION_KEY, ctx.env.DATA_ENCRYPTION_KEY_PREVIOUS) : null;
   const body = JSON.stringify({
     type, sent_at: iso(ctx.now()), fleet_id: ev.fleet_id,
-    event: { id: ev.id, provider_event_id: ev.provider_event_id, depot_id: ev.depot_id, programme: ev.programme, direction: ev.direction, start_at: ev.start_at, end_at: ev.end_at, status: ev.status, committed_kw: ev.committed_kw, baseline_kw: ev.baseline_kw, delivered_kwh: ev.delivered_kwh, reason: ev.reason },
+    event: { id: ev.id, provider_event_id: ref.id, depot_id: ev.depot_id, programme: ev.programme, direction: ev.direction, start_at: ev.start_at, end_at: ev.end_at, status: ev.status, committed_kw: ev.committed_kw, baseline_kw: ev.baseline_kw, delivered_kwh: ev.delivered_kwh, reason: ev.reason },
   });
   try {
     await ctx.transport(new Request(p.report_url, { method: "POST", headers: { "Content-Type": "application/json", ...(secret ? { "Depotcharge-Signature": await signature(secret, body, ctx.now()) } : {}) }, body }));
@@ -154,33 +158,40 @@ export async function settleEvent(ctx: Ctx, ev: FlexEvent, b: { payment_gbp?: un
 
 // --- inbound aggregator API ---------------------------------------------------------------------
 
-async function verify(ctx: Ctx, row: FleetEnergyRow, req: Request, body: string): Promise<boolean> {
-  const secret = row.secrets.flex ? await openSecret(row.secrets.flex, ctx.env.DATA_ENCRYPTION_KEY, ctx.env.DATA_ENCRYPTION_KEY_PREVIOUS) : null;
-  if (!secret) return false;
+/** Which aggregator signed the request: each one's secret is tried in turn. Null: none did. */
+async function sender(ctx: Ctx, row: FleetEnergyRow, req: Request, body: string): Promise<FlexAggregator | null> {
   const h = req.headers.get("Depotcharge-Signature") ?? "";
   const t = /(?:^|,)t=(\d+)/.exec(h)?.[1], v1 = /(?:^|,)v1=([0-9a-f]{64})/.exec(h)?.[1];
-  if (!t || !v1) return false;
-  if (Math.abs(ctx.now().getTime() / 1000 - Number(t)) > SIGNATURE_TOLERANCE_S) return false;
-  const want = await hmacHex(secret, `${t}.${body}`);
-  let diff = 0;
-  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ v1.charCodeAt(i);
-  return diff === 0;
+  if (!t || !v1) return null;
+  if (Math.abs(ctx.now().getTime() / 1000 - Number(t)) > SIGNATURE_TOLERANCE_S) return null;
+  for (const a of aggregatorsOf(row.config.flex_provider)) {
+    const sealed = row.secrets[aggSecretKey(a.id)];
+    const secret = sealed ? await openSecret(sealed, ctx.env.DATA_ENCRYPTION_KEY, ctx.env.DATA_ENCRYPTION_KEY_PREVIOUS) : null;
+    if (!secret) continue;
+    const want = await hmacHex(secret, `${t}.${body}`);
+    let diff = 0;
+    for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ v1.charCodeAt(i);
+    if (diff === 0) return a;
+  }
+  return null;
 }
 
 export async function handleFlexInbound(ctx: Ctx, req: Request, fleetId: string, seg: string[], text: string): Promise<{ status: number; data: unknown }> {
   const row = await ctx.store.getEnergy(fleetId);
   if (!row || row.config.flex_provider?.kind !== "aggregator") return { status: 404, data: { error: "Unknown fleet" } };
-  if (!(await verify(ctx, row, req, text))) return { status: 401, data: { error: "Bad or missing Depotcharge-Signature" } };
+  const agg = await sender(ctx, row, req, text);
+  if (!agg) return { status: 401, data: { error: "Bad or missing Depotcharge-Signature" } };
   let b: Record<string, unknown>;
   try { b = JSON.parse(text); } catch { return { status: 400, data: { error: "Expected JSON" } }; }
   if (seg.length === 0) {
     const depot = row.config.depots.find((d) => d.id === b.depot_id);
     if (!depot) return { status: 400, data: { error: "Unknown depot_id" } };
+    if (!coversDepot(agg, depot.id)) return { status: 403, data: { error: "This fleet hasn't set you up to send events for that depot" } };
     const programme = String(b.programme ?? "").toUpperCase() as FlexProgramme;
     if (!["DFS", "DNO", "BM"].includes(programme)) return { status: 400, data: { error: "programme must be DFS, DNO or BM" } };
     const direction = b.direction === "up" ? "up" : b.direction === "down" ? "down" : null;
     if (!direction) return { status: 400, data: { error: "direction must be down or up" } };
-    const pid = typeof b.event_id === "string" ? b.event_id.slice(0, 120) : null;
+    const pid = eventRef(agg.id, typeof b.event_id === "string" ? b.event_id.slice(0, 110) : null);
     if (pid) {
       const dup = await ctx.store.findFlexEventByProvider(fleetId, pid);
       if (dup) return { status: 200, data: commitment(dup) };
@@ -197,15 +208,17 @@ export async function handleFlexInbound(ctx: Ctx, req: Request, fleetId: string,
     }
   }
   if (seg.length === 2 && seg[1] === "settlement") {
-    const ev = (await ctx.store.getFlexEvent(seg[0])) ?? (await ctx.store.findFlexEventByProvider(fleetId, seg[0]));
-    if (!ev || ev.fleet_id !== fleetId) return { status: 404, data: { error: "Unknown event" } };
+    const byId = /^[0-9a-f-]{36}$/i.test(seg[0]) ? await ctx.store.getFlexEvent(seg[0]) : null;
+    const ev = byId ?? (await ctx.store.findFlexEventByProvider(fleetId, eventRef(agg.id, seg[0])!));
+    // An aggregator settles only its own events.
+    if (!ev || ev.fleet_id !== fleetId || ev.source !== "aggregator" || splitRef(ev.provider_event_id).aggregator !== agg.id) return { status: 404, data: { error: "Unknown event" } };
     try { return { status: 200, data: commitment(await settleEvent(ctx, ev, b)) }; } catch (e) { return { status: e instanceof ApiError ? e.status : 500, data: { error: (e as Error).message } }; }
   }
   return { status: 404, data: { error: "Not found" } };
 }
 
 function commitment(ev: FlexEvent) {
-  return { id: ev.id, event_id: ev.provider_event_id, status: ev.status, accepted: ev.status === "accepted" || ev.status === "delivered" || ev.status === "settled", pending: ev.status === "offered", committed_kw: ev.committed_kw, baseline_kw: ev.baseline_kw, reason: ev.reason, payment_gbp: ev.payment_gbp };
+  return { id: ev.id, event_id: splitRef(ev.provider_event_id).id, status: ev.status, accepted: ev.status === "accepted" || ev.status === "delivered" || ev.status === "settled", pending: ev.status === "offered", committed_kw: ev.committed_kw, baseline_kw: ev.baseline_kw, reason: ev.reason, payment_gbp: ev.payment_gbp };
 }
 
 // --- simulator (demo, and trying it out before an aggregator is connected) ----------------------
