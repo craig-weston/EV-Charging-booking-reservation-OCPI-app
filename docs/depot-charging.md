@@ -87,6 +87,11 @@ source → truck (kWh needed) → charger × half-hour (charger kW) → half-hou
 - **Departure guarantee:** maximum flow comes first, so every truck is filled whenever that's
   physically possible.
 - **Cost:** among those plans, the cheapest is chosen (price, plus carbon at the goal's weight).
+- **How it's fast:** a half-hour's cost doesn't depend on which truck charges in it. So half-hours
+  are filled cheapest first, each as full as the trucks allow. Earlier trucks are moved between
+  half-hours when that frees room, but an earlier half-hour's load is never lowered. This finds
+  exactly the cheapest plan: `tests/optimise-exact.test.ts` checks it against the earlier solver on
+  random depots. 80 trucks over three days take about 4 ms.
 - **Shortfalls:** trucks that can't be filled in time are shown with their shortfall rather than
   silently dropped.
 - **Energy needed:** battery kWh × (target − arrival %) ÷ 93% charging efficiency.
