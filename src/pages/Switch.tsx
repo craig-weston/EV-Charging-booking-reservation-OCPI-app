@@ -5,9 +5,10 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { AppConfig, Vehicle } from "../../shared/model";
 import {
   CLASSES, CLASS_IDS, SOURCES, TOPUP_KW, breakEven, checks, cleanPlan, costPlan, defaultsFor, depotPlan, loadPlan, networkOperatorMessage,
-  planCsv, planToParams, publicShare, rangePlan, whatIfs, withTruck, type CheckState, type CostSide, type PlanInputs, type TruckClass,
+  planCsv, planToParams, publicShare, rangePlan, whatIfs, withOldTruck, withTruck, type CheckState, type CostSide, type PlanInputs, type TruckClass,
 } from "../../shared/switchplan";
 import { MoreList, MoreRow, usePrintOpensRows } from "../components/More";
+import { CostRace, DayDrive, DepotNight } from "../components/SwitchScenes";
 import { applyBrand } from "../app/brand";
 import { saveFile } from "../app/download";
 import { fmtDuration, fmtKw } from "../app/format";
@@ -127,6 +128,18 @@ function Planner({ start, say }: { start: Partial<PlanInputs>; say(text: string,
           {num("days_per_year", "Days a year", "days")}
           {num("years", "Years you'd keep them", "years")}
         </div>
+        <div className="sw-versus">
+          <span className="small" id="sw-vs">Compare electric with</span>
+          <Seg<"new" | "old"> label="Compare electric with" value={i.old_truck ? "old" : "new"} onChange={(v) => set(withOldTruck(i, v === "old"))} options={[{ value: "new", label: "A new diesel" }, { value: "old", label: i.trucks === 1 ? "The truck I have" : "The trucks I have" }]} />
+        </div>
+        {i.old_truck && (
+          <div className="sw-inputs sw-old">
+            {num("diesel_price", "Worth today, each", "£", "What you could sell one for")}
+            {num("mpg", "What it does", "mpg")}
+            {num("diesel_maint_ppm", "Maintenance", "p a mile", "Older trucks often cost more")}
+            {num("diesel_resale_pct", "Resale when you're done", "% of that")}
+          </div>
+        )}
       </section>
 
       <div className="sw-tabs"><Seg<Tab> label="Show" value={tab} onChange={setTab} options={[{ value: "cost", label: "Cost" }, { value: "power", label: "Depot power" }, { value: "range", label: "Range and load" }]} /></div>
@@ -197,6 +210,8 @@ function CostTab({ i, c, close, num, set }: { i: PlanInputs; c: ReturnType<typeo
         </div>
       </section>
 
+      <CostRace i={i} c={c} />
+
       <section className="panel section" aria-labelledby="sw-where">
         <div className="panel-head"><h2 id="sw-where">Where the money goes</h2><span className="right xs muted">Per truck, {N0.format(c.miles)} miles</span></div>
         <div className="sw-legend small" aria-hidden="true"><span className="d">Diesel</span><span className="e">Electric</span></div>
@@ -233,7 +248,7 @@ function CostTab({ i, c, close, num, set }: { i: PlanInputs; c: ReturnType<typeo
         <MoreRow icon="fleet" title="Truck prices, grant and finance" summary={`${gbp(i.electric_price)} electric, ${gbp(i.diesel_price)} diesel, ${N1.format(i.finance_pct)}% finance`}>
           <div className="sw-inputs flat">
             {num("electric_price", "Electric truck, before grant", "£")}
-            {num("diesel_price", "Diesel truck", "£")}
+            {num("diesel_price", i.old_truck ? "Your truck, worth today" : "Diesel truck", "£")}
             {num("finance_pct", "Finance rate", "% a year")}
             {num("electric_resale_pct", "Electric resale value", "% of price", "No mature used market yet, so be cautious")}
             {num("diesel_resale_pct", "Diesel resale value", "% of price")}
@@ -290,6 +305,8 @@ function PowerTab({ i, num, set, copied, onCopy }: { i: PlanInputs; num: NumFn; 
         </div>
       </section>
 
+      <DepotNight i={i} />
+
       <section className="panel section" aria-labelledby="sw-night">
         <div className="panel-head"><h2 id="sw-night">Power for the night</h2><span className="right xs muted">{N0.format(d.kwh_all)} kWh for {i.trucks} {i.trucks === 1 ? "truck" : "trucks"}</span></div>
         <div className="sw-power">
@@ -329,6 +346,8 @@ function RangeTab({ i, num, set }: { i: PlanInputs; num: NumFn; set(x: Partial<P
   const stop = (min: number) => (min <= 45 ? "fits in a 45-minute driver's break" : `takes longer than a 45-minute driver's break`);
   return (
     <>
+      <DayDrive i={i} />
+
       <section className="panel section" aria-labelledby="sw-range">
         <div className="panel-head"><h2 id="sw-range">Miles on one charge</h2></div>
         <div className="sw-power">

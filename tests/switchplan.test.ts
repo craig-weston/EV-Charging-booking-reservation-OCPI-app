@@ -1,7 +1,7 @@
 // Switch planner: cost of ownership, depot power, range and payload, checked against hand calculations.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLASS_IDS, breakEven, checks, cleanPlan, costPlan, defaultsFor, depotPlan, loadPlan, networkOperatorMessage, planCsv, planToParams, publicShare, rangePlan, whatIfs, withTruck } from "../shared/switchplan";
+import { CLASS_IDS, breakEven, checks, cleanPlan, costPlan, defaultsFor, depotPlan, loadPlan, networkOperatorMessage, planCsv, planToParams, publicShare, rangePlan, whatIfs, withTruck, cashStory, dayLegs, nightAt, withOldTruck } from "../shared/switchplan";
 
 const near = (a: number, b: number, tol = 0.5, msg?: string) => assert.ok(Math.abs(a - b) <= tol, msg ?? `${a} is not within ${tol} of ${b}`);
 const base = defaultsFor("artic44");
@@ -122,4 +122,44 @@ test("checks and the message to the network operator carry the numbers", () => {
   const csv = planCsv(i);
   assert.match(csv, /Electric saving per truck/);
   assert.ok(!/NaN|Infinity|undefined/.test(csv + msg));
+});
+
+test("the animated scenes end on the planner's own totals", () => {
+  for (const c of CLASS_IDS) for (const x of [{}, { trucks: 10, depot_grant: true }, { years: 12, charger_life: 5 }, { old_truck: true, diesel_price: 20_000 }]) {
+    const i = { ...defaultsFor(c), ...x }, p = costPlan(i), s = cashStory(i);
+    assert.ok(Math.abs(s.end.diesel - s.end.electric - p.saving) < 1e-6);
+    // Money out before the sale, less what comes back, is the total.
+    const last = s.at(i.years), kit = (i.charger_cost * i.trucks - p.charger_grant + i.grid_cost) / i.trucks;
+    const back = i.electric_price * i.electric_resale_pct / 100 + kit * (1 - Math.min(1, i.years / i.charger_life));
+    assert.ok(Math.abs(last.electric - back - p.electric.total) < 1e-6);
+    assert.ok(Math.abs(last.diesel - i.diesel_price * i.diesel_resale_pct / 100 - p.diesel.total) < 1e-6);
+    if (s.crosses) { const m = s.at(s.crosses); assert.ok(Math.abs(m.diesel - m.electric) < 1e-6); }
+  }
+  const first = cashStory({ ...base, trucks: 10 }).at(0);
+  assert.equal(Math.round((first.electric - first.diesel) * 10), 910_000); // the page's "extra money up front"
+});
+
+test("the night and the day scenes deliver exactly the energy planned", () => {
+  const i = { ...base, trucks: 10 }, d = depotPlan(i);
+  assert.equal(nightAt(i, "flat_out", 0).kw, 1500);
+  assert.equal(nightAt(i, "flat_out", d.flat_out_hours + 0.01).kw, 0);
+  assert.ok(Math.abs(nightAt(i, "shared", 1).kw - d.shared_kw) < 1e-6);
+  assert.ok(Math.abs(nightAt(i, "shared", d.hours).level - 1) < 1e-9);
+  assert.ok(nightAt({ ...i, charger_kw: 7 }, "flat_out", 24).level < 1);
+  assert.equal(dayLegs(i, false).length, 1);
+  for (const miles of [1, 200, 260, 400, 800]) for (const w of [false, true]) {
+    const legs = dayLegs({ ...i, miles_per_day: miles }, w), r = rangePlan({ ...i, miles_per_day: miles });
+    assert.ok(Math.abs(legs.reduce((n, l) => n + l.miles, 0) - miles) < 1e-6);
+    assert.ok(legs.every((l) => l.from <= 1 + 1e-9 && l.to >= 0.15 - 1e-9));
+    assert.ok(Math.abs(legs.filter((l) => l.kind === "charge").reduce((n, l) => n + l.kwh, 0) - (w ? r.winter_topup_kwh : r.topup_kwh)) < 1e-6);
+  }
+});
+
+test("comparing with the truck you have now", () => {
+  const old = withOldTruck(base, true);
+  assert.equal(old.diesel_price, 35_000);
+  assert.equal(withTruck(old, "rigid18").diesel_price, 28_000);
+  assert.deepEqual(withOldTruck(old, false), base);
+  assert.deepEqual(cleanPlan(planToParams(old)), old);
+  assert.ok(costPlan(old).saving < costPlan(base).saving);
 });
