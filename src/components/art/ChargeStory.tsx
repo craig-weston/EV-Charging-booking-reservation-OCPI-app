@@ -47,7 +47,7 @@ export function useReducedMotion(): boolean {
 }
 
 /** True while the element is on screen and the tab is visible: animation pauses otherwise. */
-function useOnScreen(ref: RefObject<HTMLElement | null>): boolean {
+export function useOnScreen(ref: RefObject<HTMLElement | null>): boolean {
   const [inView, setInView] = useState(true);
   const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
   useEffect(() => {

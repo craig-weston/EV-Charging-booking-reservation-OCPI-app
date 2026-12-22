@@ -35,6 +35,8 @@ export const CLASS_IDS = Object.keys(CLASSES) as TruckClass[];
 export interface PlanInputs {
   truck: TruckClass;
   trucks: number;
+  /** Compare with the diesel the fleet already has: its price is then what that truck is worth today. */
+  old_truck: boolean;
   miles_per_day: number;
   days_per_year: number;
   years: number;
@@ -83,7 +85,7 @@ const classDefaults = (c: TruckClass) => {
 
 export function defaultsFor(truck: TruckClass): PlanInputs {
   return {
-    truck, trucks: 5, miles_per_day: 200, days_per_year: 250, years: 5,
+    truck, trucks: 5, old_truck: false, miles_per_day: 200, days_per_year: 250, years: 5,
     ...classDefaults(truck),
     truck_grant: true, electric_resale_pct: 25, diesel_resale_pct: 35, finance_pct: 7,
     diesel_ppl: 152.5, depot_ppkwh: 24.5, public_ppkwh: 39.9, public_pct: null,
@@ -95,7 +97,16 @@ export function defaultsFor(truck: TruckClass): PlanInputs {
 }
 
 /** Changing the truck swaps in that truck's own figures and keeps everything about the operation. */
-export const withTruck = (i: PlanInputs, truck: TruckClass): PlanInputs => ({ ...i, truck, ...classDefaults(truck) });
+export const withTruck = (i: PlanInputs, truck: TruckClass): PlanInputs => withOldTruck({ ...i, truck, ...classDefaults(truck) }, i.old_truck);
+
+/**
+ * Compare with a new diesel, or with the one already on the drive. An owned truck starts at what a new one
+ * is worth after five years, using the same resale assumption, until the fleet enters its own figure.
+ */
+export const withOldTruck = (i: PlanInputs, old: boolean): PlanInputs => {
+  const d = defaultsFor(i.truck);
+  return { ...i, old_truck: old, diesel_price: old ? (d.diesel_price * d.diesel_resale_pct) / 100 : d.diesel_price };
+};
 
 const LIMITS: { [K in keyof PlanInputs]?: [number, number] } = {
   trucks: [1, 500], miles_per_day: [1, 800], days_per_year: [1, 365], years: [1, 12],
@@ -122,7 +133,7 @@ export function cleanPlan(x: unknown): PlanInputs {
     const c = Math.min(lim[1], Math.max(lim[0], n));
     out[k] = WHOLE.includes(k) ? Math.round(c) : c;
   }
-  for (const k of ["truck_grant", "depot_grant", "weight_limited"] as const) {
+  for (const k of ["old_truck", "truck_grant", "depot_grant", "weight_limited"] as const) {
     if (src[k] !== undefined) out[k] = src[k] === true || src[k] === "1" || src[k] === "true";
   }
   return out as unknown as PlanInputs;
@@ -257,6 +268,32 @@ export function costPlan(i: PlanInputs): CostPlan {
   };
 }
 
+export interface CashAt { diesel: number; electric: number }
+export interface CashStory {
+  /** Money out per truck at a point in time, in years. Before the end nothing has been sold. */
+  at(years: number): CashAt;
+  /** Once the trucks are sold and unused charger life is counted: the same totals as costPlan. */
+  end: CashAt;
+  /** What electric claws back each year. Negative if it costs more to run. */
+  yearly_gain: number;
+  /** Years until electric has cost less in total, before any sale, or null if it doesn't. */
+  crosses: number | null;
+}
+/** The same costs as costPlan, laid out in the order they're paid. */
+export function cashStory(i: PlanInputs, c: CostPlan = costPlan(i)): CashStory {
+  const kit = (i.charger_cost * i.trucks - c.charger_grant + i.grid_cost) / i.trucks;
+  const start = { diesel: i.diesel_price, electric: i.electric_price - c.grant + kit };
+  const back = { diesel: i.diesel_price * (i.diesel_resale_pct / 100), electric: i.electric_price * (i.electric_resale_pct / 100) + kit * (1 - Math.min(1, i.years / i.charger_life)) };
+  const yearly = { diesel: (c.diesel.total - start.diesel + back.diesel) / i.years, electric: (c.electric.total - start.electric + back.electric) / i.years };
+  const gap = start.electric - start.diesel, yearly_gain = yearly.diesel - yearly.electric;
+  const when = gap <= 0 ? 0 : yearly_gain > 0 ? gap / yearly_gain : Infinity;
+  return {
+    at: (years) => { const t = Math.min(i.years, Math.max(0, years)); return { diesel: start.diesel + yearly.diesel * t, electric: start.electric + yearly.electric * t }; },
+    end: { diesel: c.diesel.total, electric: c.electric.total },
+    yearly_gain, crosses: when <= i.years ? when : null,
+  };
+}
+
 /** The value of one input at which electric and diesel cost the same, or null if none in range does. */
 export function breakEven(i: PlanInputs, key: "diesel_ppl" | "depot_ppkwh" | "miles_per_day" | "electric_price"): number | null {
   const range = { diesel_ppl: [20, 400], depot_ppkwh: [0, 120], miles_per_day: [10, 600], electric_price: [10_000, 900_000] }[key] as [number, number];
@@ -321,6 +358,34 @@ export function depotPlan(i: PlanInputs): DepotPlan {
     trucks_now: kwh_each > 0 ? Math.min(i.trucks, Math.floor((i.spare_kw * hours) / kwh_each + 1e-9)) : i.trucks,
     battery_kwh: Math.max(0, shared_kw - i.spare_kw) * hours,
   };
+}
+
+export interface NightAt { kw: number; level: number; done: boolean }
+/** One moment in the night, `h` hours after the trucks get back: site power, and each battery from 0 to 1. */
+export function nightAt(i: PlanInputs, mode: "flat_out" | "shared", h: number, d: DepotPlan = depotPlan(i)): NightAt {
+  const each = mode === "flat_out" ? i.charger_kw : Math.min(i.charger_kw, d.shared_each_kw);
+  const t = Math.min(d.hours, Math.max(0, h)), done = each * t >= d.kwh_each - 1e-6;
+  const used = d.kwh_each * (1 - CHARGE_LOSS), added = Math.min(d.kwh_each, each * t) * (1 - CHARGE_LOSS);
+  return { kw: done || t >= d.hours ? 0 : each * i.trucks, level: Math.min(1, Math.max(0, 1 - (used - added) / i.battery_kwh)), done };
+}
+
+export interface DayLeg { kind: "drive" | "charge"; miles: number; kwh: number; from: number; to: number }
+/** The working day as legs: drive until the reserve, top up just enough for the rest, drive on. */
+export function dayLegs(i: PlanInputs, winter: boolean): DayLeg[] {
+  const r = rangePlan(i), range = winter ? r.winter_miles : r.miles, perMile = (i.battery_kwh * USABLE) / range;
+  const legs: DayLeg[] = [];
+  let left = i.miles_per_day, level = 1;
+  while (left > 1e-6 && legs.length < 40) {
+    const go = Math.min(left, ((level - (1 - USABLE)) * i.battery_kwh) / perMile), to = level - (go * perMile) / i.battery_kwh;
+    legs.push({ kind: "drive", miles: go, kwh: go * perMile, from: level, to });
+    level = to; left -= go;
+    if (left > 1e-6) {
+      const kwh = Math.min(left * perMile, USABLE * i.battery_kwh);
+      legs.push({ kind: "charge", miles: 0, kwh, from: level, to: level + kwh / i.battery_kwh });
+      level += kwh / i.battery_kwh;
+    }
+  }
+  return legs;
 }
 
 export type CheckState = "ok" | "warn" | "bad";
@@ -388,7 +453,7 @@ export function planCsv(i: PlanInputs): string {
     row("Switch planner estimate", `${i.trucks} x ${CLASSES[i.truck].label}`),
     row("GBP ex VAT, per truck over", `${i.years} years`, `${m(c.miles)} miles`),
     "",
-    row("Cost", "Diesel", "Electric"),
+    row("Cost", i.old_truck ? "Diesel you have now" : "New diesel", "Electric"),
     ...COSTS.map(([label, k]) => row(label, m(c.diesel[k]), m(c.electric[k]))),
     row("Pence per mile", (c.diesel.per_mile * 100).toFixed(1), (c.electric.per_mile * 100).toFixed(1)),
     row("Electric saving per truck", "", m(c.saving)),
@@ -415,5 +480,5 @@ export const SOURCES: Source[] = [
   { what: "Chargers and grid", text: "£46,000 per truck is Cenex's 2026 average for a first depot charger, before grid work. The £50,000 for the grid is a placeholder: real quotes run from about £10,000 to £5 million.", url: "https://motortransport.co.uk/freightcarbonzero/your-first-ehgv-charger-could-cost-46000-then-comes-the-grid/91028.article", link: "Cenex estimate" },
   { what: "Vehicle tax and levy", text: "The April 2026 GOV.UK table: £1 vehicle tax plus the HGV levy for a Euro VI truck. Zero-emission trucks pay neither.", url: "https://assets.publishing.service.gov.uk/media/69b04c8f24c6431b84f0e40f/v149x1-rates-of-vehicle-tax-april-2026.pdf", link: "V149/1 table" },
   { what: "Payload", text: "Artics use the RHA's comparison of Volvo tractor units. Rigid payloads are rough guides, so use your own plated weights.", url: "https://www.rha.uk.net/Portals/0/Campaigns/Publications/RHA-Payload-loss-survey-report_230326_web-spreads.pdf", link: "RHA study" },
-  { what: "Our own assumptions", text: "Resale values (35% diesel, a cautious 25% electric), 7% finance, a 10-year charger life, battery sizes, 85% of the battery usable, 10% charging losses and 20% less range in winter. There's no mature used market yet, so treat resale as the least certain figure here. Insurance is left out." },
+  { what: "Our own assumptions", text: "Resale values (35% diesel, a cautious 25% electric), 7% finance, a 10-year charger life, battery sizes, 85% of the battery usable, 10% charging losses and 20% less range in winter. There's no mature used market yet, so treat resale as the least certain figure here. The truck you have now starts at 35% of a new one's price, the same as our five-year resale figure, so put in what yours is worth. Insurance is left out." },
 ];

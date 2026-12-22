@@ -207,6 +207,18 @@ test("settings and team pages pass accessibility checks; keyboard reaches the ma
   await axe(page, "savings, details open");
   await page.goto(`${base}/#/switch`);
   await page.getByRole("heading", { name: "Switch planner", level: 1 }).waitFor({ timeout: 15_000 });
+  // Less motion asked for: the scene starts on the finished picture and stays still until played or dragged.
+  const time = page.getByRole("slider", { name: "Time", exact: true });
+  assert.equal(await time.inputValue(), "1000");
+  await page.locator(".sc-when", { hasText: "Sold" }).waitFor();
+  await time.focus();
+  await page.keyboard.press("Home");
+  await page.getByText("Day one.").waitFor();
+  await page.locator("label", { hasText: "Look inside" }).click();
+  await page.getByRole("button", { name: "The trucks I have" }).click();
+  await page.getByLabel("Worth today, each").waitFor();
+  await axe(page, "switch planner, cost, against the current trucks");
+  await page.getByRole("button", { name: "A new diesel" }).click();
   await axe(page, "switch planner, cost");
   await page.getByLabel("Miles a day").fill("300");
   await page.getByRole("button", { name: "Depot power" }).click();

@@ -17,6 +17,22 @@ It has three views and a checklist:
 The sums are pure functions in `shared/switchplan.ts`, tested in `tests/switchplan.test.ts`. Inputs are
 kept in the browser. **Copy link** puts only the changed figures in the address.
 
+## The scenes
+
+Each view opens with an animated scene (`src/components/SwitchScenes.tsx`, trucks in
+`src/components/art/TruckArt.tsx`). They only show numbers from `shared/switchplan.ts`:
+
+- **Cost:** two trucks on a road. The one in front has cost less so far. `cashStory` lays the costs out in
+  the order they're paid: price and chargers on day one, running costs through the years, then resale.
+- **Depot power:** the site's power and every battery through the night, sharing or flat out (`nightAt`).
+- **Range:** the battery through the day, with any charging stops, normal or cold (`dayLegs`).
+
+They play once when first on screen, can be paused or dragged, pause in a hidden tab, and start on the
+finished picture when the device asks for reduced motion.
+
+**Compare with the trucks I have** swaps the new diesel's price for what the current truck is worth today.
+It starts at 35% of a new one's price, the same as the resale assumption.
+
 ## How the cost is worked out
 
 Per truck, over the years kept, GBP ex VAT. Driver wages are left out of both sides.
