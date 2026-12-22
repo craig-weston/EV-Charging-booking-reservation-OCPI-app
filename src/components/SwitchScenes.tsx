@@ -69,11 +69,11 @@ export function CostRace({ i, c }: { i: PlanInputs; c: CostPlan }) {
   const gapAt = (x: { diesel: number; electric: number }) => x.diesel - x.electric; // positive: electric is ahead
   const scale = Math.max(Math.abs(gapAt(story.at(0))), Math.abs(gapAt(story.at(i.years))), Math.abs(gapAt(story.end)), 1);
   const lead = gapAt(cost) / scale;
-  const months = Math.floor(years * 12 + 1e-6), first = gapAt(story.at(0)), now = gapAt(cost);
+  const months = Math.floor(years * 12 + 1e-6), first = gapAt(story.at(0));
   const when = p >= SELL ? (sold > 0.5 ? "Sold" : `After ${i.years} ${i.years === 1 ? "year" : "years"}`) : `Year ${Math.floor(months / 12) + 1}, month ${(months % 12) + 1}`;
   const dieselName = i.old_truck ? "Your truck" : "New diesel";
   const tell = p >= SELL + 0.03
-    ? <>The trucks are sold and the chargers have life left. Electric ends up <b>{gbp(now)} {now >= 0 ? "cheaper" : "dearer"}</b>.</>
+    ? <>The trucks are sold and the chargers have life left. Electric ends up <b>{gbp(c.saving)} {c.saving >= 0 ? "cheaper" : "dearer"}</b>.</>
     : drive < 0.14 ? <>Day one. Electric costs <b>{gbp(first)} {first <= 0 ? "more" : "less"}</b> to get going, with its share of the chargers and grid.</>
     : story.crosses !== null && years >= story.crosses && story.crosses > 0 ? <>Electric has now <b>cost less in total</b>, before anything is sold.</>
     : story.yearly_gain >= 0 ? <>Electric costs less to run, so it claws back <b>{gbp(story.yearly_gain)} a year</b>.</>
