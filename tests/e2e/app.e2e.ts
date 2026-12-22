@@ -205,6 +205,17 @@ test("settings and team pages pass accessibility checks; keyboard reaches the ma
   await axe(page, "savings");
   await page.evaluate(() => document.querySelectorAll("details.more-row").forEach((d) => ((d as HTMLDetailsElement).open = true)));
   await axe(page, "savings, details open");
+  await page.goto(`${base}/#/switch`);
+  await page.getByRole("heading", { name: "Switch planner", level: 1 }).waitFor({ timeout: 15_000 });
+  await axe(page, "switch planner, cost");
+  await page.getByLabel("Miles a day").fill("300");
+  await page.getByRole("button", { name: "Depot power" }).click();
+  await page.getByRole("heading", { name: "Power for the night" }).waitFor();
+  await axe(page, "switch planner, depot power");
+  await page.getByRole("button", { name: "Range and load" }).click();
+  await page.getByRole("heading", { name: "Miles on one charge" }).waitFor();
+  await page.evaluate(() => document.querySelectorAll("details.more-row").forEach((d) => ((d as HTMLDetailsElement).open = true)));
+  await axe(page, "switch planner, range, details open");
   await page.goto(`${base}/#/energy`);
   await page.getByRole("heading", { name: "Charging plan" }).waitFor({ timeout: 15_000 });
   await axe(page, "depot smart charging");
@@ -242,7 +253,7 @@ test("dark mode and a phone-sized screen render without horizontal scrolling", a
   assert.ok(overflow <= 1, `page scrolls sideways by ${overflow}px on a phone`);
   await axe(page, "dashboard (dark, mobile)");
   // Every main page fits a phone, and the toasts and booking bar sit above the tab bar.
-  for (const hash of ["#/book", "#/bookings", "#/statements", "#/savings", "#/fleet", "#/network", "#/settings", "#/compliance"]) {
+  for (const hash of ["#/book", "#/bookings", "#/statements", "#/savings", "#/switch", "#/fleet", "#/network", "#/settings", "#/compliance"]) {
     await page.goto(`${base}/${hash}`);
     await page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
     await page.waitForTimeout(600);
