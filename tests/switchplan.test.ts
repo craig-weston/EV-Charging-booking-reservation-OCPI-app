@@ -32,8 +32,8 @@ test("cost: every line matches a hand calculation", () => {
 test("grants: 40% below the cap, and the depot grant never covers the grid", () => {
   assert.equal(costPlan({ ...defaultsFor("rigid18"), electric_price: 80_000 }).grant, 32_000);
   const without = costPlan(base), withGrant = costPlan({ ...base, depot_grant: true });
-  assert.equal(withGrant.charger_grant, 161_000);
-  near(without.upfront_extra - withGrant.upfront_extra, 161_000);
+  assert.equal(withGrant.charger_grant, 138_000);
+  near(without.upfront_extra - withGrant.upfront_extra, 138_000);
   assert.equal(costPlan({ ...base, depot_grant: true, trucks: 60 }).charger_grant, 1_000_000, "capped at £1m");
   assert.equal(costPlan({ ...base, depot_grant: true, charger_cost: 0 }).charger_grant, 0);
 });

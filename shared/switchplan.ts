@@ -146,6 +146,8 @@ export const USABLE = 0.85;
 export const CHARGE_LOSS = 0.1;
 export const DIESEL_KGCO2E = 2.58354;
 export const GRID_KGCO2E = 0.13096;
+/** Depot Charging Scheme, window 2 (11 Nov 2026 to 26 Feb 2027). Window 1 paid 70%; rates are expected to fall. */
+export const DEPOT_GRANT = 0.6;
 
 export interface RangePlan {
   /** Miles on one overnight charge, keeping a reserve. */
@@ -236,7 +238,7 @@ export function costPlan(i: PlanInputs): CostPlan {
   const kwh = miles * i.kwh_per_mile;
   const perKwh = ((1 - share) * (i.depot_ppkwh / (1 - CHARGE_LOSS)) + share * i.public_ppkwh) / 100;
   const chargers = i.charger_cost * i.trucks;
-  const charger_grant = i.depot_grant ? Math.min(1_000_000, chargers * 0.7) : 0; // chargers and civils, not the grid connection
+  const charger_grant = i.depot_grant ? Math.min(1_000_000, chargers * DEPOT_GRANT) : 0; // chargers and civils, not the grid connection
   const kit = (chargers - charger_grant + i.grid_cost) / i.trucks;
   const used = Math.min(1, i.years / i.charger_life);
   const charging = kit * used + financeOn(kit, kit * (1 - used), i.finance_pct, i.years);
@@ -405,6 +407,7 @@ export interface Source { what: string; text: string; url?: string; link?: strin
 export const SOURCES: Source[] = [
   { what: "Truck prices", text: "Artics use Transport & Environment's 2026 figures: €265,000 electric and €120,000 diesel, converted to pounds. Rigids are the top and bottom of Green Alliance's UK range. Use your dealer's quote.", url: "https://trans.info/en/e-trucks-diesel-tco-eu-markets-te-519208", link: "T&E figures" },
   { what: "Truck grant", text: "Zero Emission Truck Grant: 40% of the price, up to £81,000 over 26 tonnes, £52,000 for 18 to 26 tonnes and £37,000 for 12 to 18 tonnes.", url: "https://twentyforty.uk/grant-funding-fleet-decarbonisation", link: "Grant bands" },
+  { what: "Depot Charging Scheme", text: "Off unless you switch it on. 60% of chargers and groundworks, up to £1 million per organisation, in the round that closes on 26 February 2027. The grid connection isn't covered.", url: "https://find-government-grants.service.gov.uk/grants/depot-charging-scheme-1", link: "GOV.UK Find a grant" },
   { what: "Energy use", text: "Electric artics 1.2 kWh per km, from the RHA's payload study. Rigids use this app's trip planner figure. Diesel artics 8.3 mpg.", url: "https://www.rha.uk.net/Portals/0/Campaigns/Publications/RHA-Payload-loss-survey-report_230326_web-spreads.pdf", link: "RHA study" },
   { what: "Diesel price", text: "183p a litre, the UK average in mid-December 2026 (RAC), less VAT. If you buy in bulk, use your own price.", url: "https://petrolprices.co.uk/petrol-below-150p-diesel-dearest-christmas-december-2026.php", link: "RAC averages" },
   { what: "Electricity prices", text: "Depot: 24.5p per kWh, the average business price in April to June 2026 (DESNZ). Public: 39.9p, Milence's UK price.", url: "https://milence.com/charging-tariffs/", link: "Milence prices" },
