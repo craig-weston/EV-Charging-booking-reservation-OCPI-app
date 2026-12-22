@@ -257,7 +257,7 @@ function CostTab({ i, c, close, num, set }: { i: PlanInputs; c: ReturnType<typeo
             {num("grid_cost", "Grid connection, whole site", "£", "A placeholder until you have a quote")}
             {num("charger_life", "Charger life", "years")}
           </div>
-          <Switch checked={i.depot_grant} onChange={(v) => set({ depot_grant: v })}>Include the Depot Charging Scheme: up to 70% of chargers and groundworks, not the grid connection</Switch>
+          <Switch checked={i.depot_grant} onChange={(v) => set({ depot_grant: v })}>Include the Depot Charging Scheme: 60% of chargers and groundworks, up to £1 million, not the grid connection</Switch>
         </MoreRow>
         <MoreRow icon="sliders" title="Maintenance and tax" summary={`${N1.format(i.electric_maint_ppm)}p a mile electric, ${N1.format(i.diesel_maint_ppm)}p diesel`}>
           <div className="sw-inputs flat">
