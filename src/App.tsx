@@ -13,6 +13,7 @@ import { NetworkPage } from "./pages/Network";
 import { StatementsPage } from "./pages/Statements";
 import { SavingsPage } from "./pages/Savings";
 import { EnergyPage } from "./pages/Energy";
+import { PublicSwitchPage, SwitchPage } from "./pages/Switch";
 import { TripPage } from "./pages/Trip";
 import { OperatorsPage } from "./pages/Operators";
 import { OperatorGuidePage } from "./pages/OperatorGuide";
@@ -33,6 +34,7 @@ export function App({ backend }: { backend: Backend }) {
   if (route.segments[0] === "pass" && route.segments[1]) return <PassPage backend={backend} token={route.segments[1]} />;
   if (route.segments[0] === "legal") return <LegalPage config={backend.config} doc={route.segments[1]} />;
   if (route.segments[0] === "operators") return <OperatorsPage config={backend.config} />;
+  if (route.segments[0] === "switch" && backend.mode === "live" && !session) return <PublicSwitchPage config={backend.config} />;
   if (backend.mode === "live" && backend.auth && !session) {
     return <SignIn auth={backend.auth} config={backend.config} inviteToken={route.segments[0] === "join" ? route.segments[1] : undefined} />;
   }
@@ -50,6 +52,7 @@ const NAV: { path: string; label: string; icon: IconName; admin?: boolean }[] = 
   { path: "/fleet", label: "Fleet", icon: "fleet" },
   { path: "/energy", label: "Depot smart charging", icon: "zap" },
   { path: "/savings", label: "Savings", icon: "leaf" },
+  { path: "/switch", label: "Switch planner", icon: "scale" },
   { path: "/network", label: "Network", icon: "network", admin: true },
   { path: "/compliance", label: "Compliance", icon: "shieldCheck", admin: true },
   { path: "/settings", label: "Settings", icon: "settings" },
@@ -159,6 +162,7 @@ function Shell() {
             : page === "statements" ? <StatementsPage />
             : page === "savings" ? <SavingsPage />
             : page === "energy" ? <EnergyPage />
+            : page === "switch" ? <SwitchPage />
             : page === "fleet" ? <FleetPage />
             : page === "network" ? <AdminMfaGate>{route.segments[1] === "connect" ? <OperatorGuidePage /> : <NetworkPage />}</AdminMfaGate>
             : page === "settings" ? <SettingsPage />
@@ -168,7 +172,7 @@ function Shell() {
       </div>
 
       <nav className="tabbar" aria-label="Main">
-        {nav.filter((n) => n.path !== "/network" && n.path !== "/compliance" && n.path !== "/settings" && n.path !== "/savings" && n.path !== "/energy").concat([{ path: "/settings", label: "More", icon: "more" }]).map((n) => (
+        {nav.filter((n) => n.path !== "/network" && n.path !== "/compliance" && n.path !== "/settings" && n.path !== "/savings" && n.path !== "/energy" && n.path !== "/switch").concat([{ path: "/settings", label: "More", icon: "more" }]).map((n) => (
           <a key={n.path} href={href(n.path)} aria-current={active(n.path) ? "page" : undefined}><Icon name={n.icon} />{n.label}</a>
         ))}
       </nav>

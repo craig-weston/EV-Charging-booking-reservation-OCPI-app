@@ -31,6 +31,7 @@ export function SettingsPage() {
       <nav className="more-links" aria-label="More pages">
         <a href="#/energy"><Icon name="zap" size="sm" />Depot smart charging<Icon name="chevronRight" size="sm" /></a>
         <a href="#/savings"><Icon name="leaf" size="sm" />Savings<Icon name="chevronRight" size="sm" /></a>
+        <a href="#/switch"><Icon name="scale" size="sm" />Switch planner<Icon name="chevronRight" size="sm" /></a>
         <a href="#/statements"><Icon name="fileText" size="sm" />Statements<Icon name="chevronRight" size="sm" /></a>
         {me?.is_admin && <a href="#/network"><Icon name="network" size="sm" />Network<Icon name="chevronRight" size="sm" /></a>}
       </nav>

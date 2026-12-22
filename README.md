@@ -128,6 +128,8 @@ final charge record with energy and cost, all from the operator's OCPI data.
 - **Trip planner:** charging stops for a long run, lined up with the driver's breaks and booked in
   one go, along a real lorry route that avoids low bridges and weight limits for the truck's size
   ([trip planner](docs/trip-planner.md)).
+- **Switch planner:** electric or diesel? Cost of ownership, depot power, range and payload, with the
+  sources and assumptions shown. No account needed ([how it works](docs/switch-planner.md)).
 - **Booking map:** prices compared site by site, only bays that fit the truck, and real public sites
   from UK operators' open data and Open Charge Map shown as "not bookable here yet"
   ([open data](docs/open-data.md)).
