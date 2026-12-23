@@ -151,6 +151,17 @@ test("book a slot end to end, then open the driver pass on a phone", async () =>
   assert.match(passHref ?? "", /#\/pass\/[A-Za-z0-9_-]{16,}/);
   assert.deepEqual(problems, []);
 
+  // The same truck at the same time again: the planner is warned, and has to mean it.
+  await page.getByRole("button", { name: "Book another" }).click();
+  await item.waitFor();
+  await ((await clickable.count()) ? clickable : item).click();
+  await page.getByText(/is already booked then/).waitFor();
+  await page.getByRole("button", { name: "Book anyway" }).waitFor();
+  await axe(page, "double-booking warning");
+  await page.getByRole("button", { name: "Book anyway" }).click();
+  await page.getByText(/Bay reserved|Not accepted/).waitFor({ timeout: 20_000 });
+  assert.deepEqual(problems, []);
+
   // The driver's phone: same browser storage, so the demo data matches.
   const phone = await ctx.newPage();
   const phoneProblems: string[] = [];

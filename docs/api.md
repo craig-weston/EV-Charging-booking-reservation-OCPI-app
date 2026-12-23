@@ -69,6 +69,7 @@ With a place, the nearest come first. Without one, the closest to your time.
                "leave_by": "2026-12-23T13:10:00Z",
                "fees": { "late_cancel": 10, "no_show": 30, "overstay_per_hour": 50 },
                "terms_url": "https://example.com/kestrel/terms" },
+    "already_booked": null,
     "book": { "vehicle_id": "…", "cpo_country_code": "GB", "cpo_party_id": "KCH",
               "booking_location_id": "KCH-DON-CCS",
               "start_at": "2026-12-23T12:15:00Z", "end_at": "2026-12-23T13:00:00Z" }
@@ -93,6 +94,11 @@ With a place, the nearest come first. Without one, the closest to your time.
 returns the booking you already have, with status 200 instead of 201. Wait for the first request to
 finish or time out before retrying.
 
+**If the truck is already booked then,** you get 409 `TRUCK_ALREADY_BOOKED` and nothing is booked. Show
+your user the message. If they mean it, send the request again with `"allow_overlap": true`. Changing a
+booking's time works the same way. To know before you try, look at `already_booked` on each option from
+`slots`: it's the clashing booking, or null.
+
 | `reservation_status` | Means |
 | --- | --- |
 | `PENDING` | Sent. The operator usually answers within seconds |
@@ -115,7 +121,9 @@ driver.
 | 401 `INVALID_API_KEY` | The key is unknown, revoked or expired |
 | 403 `API_KEY_SCOPE` | Keys can't do this. A plain 403 means the key is read-only |
 | 404 | Not found, or it belongs to another fleet |
-| 409 | Not possible now. `SLOT_UNAVAILABLE`: the slot has gone, so search again |
+| 409 `SLOT_UNAVAILABLE` | The slot has gone, so search again |
+| 409 `TRUCK_ALREADY_BOOKED` | This truck has a booking at that time. [Ask, then send `allow_overlap`](#booking) |
+| 409 | Not possible now. The message says why |
 | 413 | The request is over 256 KB |
 | 422 | The truck doesn't fit this bay. The message says why |
 | 429 | Too many requests from your address (300 a minute). Wait for `Retry-After` seconds |

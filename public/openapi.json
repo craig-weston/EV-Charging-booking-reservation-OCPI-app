@@ -603,6 +603,11 @@
                       "number",
                       "null"
                     ]
+                  },
+                  "allow_overlap": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Send true to book although this truck already has a booking at that time"
                   }
                 },
                 "required": [
@@ -1820,7 +1825,7 @@
         }
       },
       "Conflict": {
-        "description": "Not possible now, for example the slot has gone (SLOT_UNAVAILABLE)",
+        "description": "Not possible now. SLOT_UNAVAILABLE: the slot has gone. TRUCK_ALREADY_BOOKED: this truck has a booking at that time; send allow_overlap to go ahead",
         "content": {
           "application/json": {
             "schema": {
@@ -2228,6 +2233,11 @@
               "string",
               "null"
             ]
+          },
+          "allow_overlap": {
+            "type": "boolean",
+            "default": false,
+            "description": "Send true to book although this truck already has a booking at that time"
           }
         },
         "required": [
@@ -2452,6 +2462,36 @@
               }
             }
           },
+          "already_booked": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "This truck's own booking that clashes with this time, if it has one. Booking then needs `allow_overlap`",
+            "required": [
+              "booking_id",
+              "reference",
+              "start_at",
+              "end_at"
+            ],
+            "properties": {
+              "booking_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reference": {
+                "type": "string"
+              },
+              "start_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "end_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
           "book": {
             "$ref": "#/components/schemas/BookRequest"
           }
@@ -2467,6 +2507,7 @@
           "notes",
           "price",
           "rules",
+          "already_booked",
           "book"
         ]
       },

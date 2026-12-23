@@ -125,7 +125,7 @@ npm run sandbox -- --webhook http://localhost:3000/hooks/depotcharge
 ```
 
 Before you go live, check your system copes when: no bay is found, the slot has just gone (409
-`SLOT_UNAVAILABLE`), the truck doesn't fit (422), the operator says no (`REJECTED`), the operator
+`SLOT_UNAVAILABLE`), the truck is already booked then (409 `TRUCK_ALREADY_BOOKED`), the truck doesn't fit (422), the operator says no (`REJECTED`), the operator
 cancels later, and the same webhook arrives twice.
 
 ## Go live

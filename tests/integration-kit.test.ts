@@ -83,6 +83,8 @@ test("the API does what its description says, for every operation", async () => 
     assert.equal(first.status, 201);
     const again = await api<BookingRow>("POST", `${F}/bookings`, near.data.options[0].book);
     assert.deepEqual([again.status, again.data.id], [200, first.data.id], "sending it again doesn't book twice");
+    const clash = await api<BookingRow>("POST", `${F}/bookings`, near.data.options[1].book);
+    assert.deepEqual([clash.status, clash.error?.code], [409, "TRUCK_ALREADY_BOOKED"]);
     const { vehicle_id: _v, ...rest } = near.data.options[1].book;
     const byPlate = await api<BookingRow>("POST", `${F}/bookings`, { ...rest, plate: "ls25 cld" });
     assert.ok([201, 409, 422].includes(byPlate.status));

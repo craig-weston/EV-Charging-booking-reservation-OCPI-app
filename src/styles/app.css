@@ -532,6 +532,10 @@ p { margin: 0; }
 .vin-list .input { flex: 0 0 auto; width: 16em; font-size: 13px; letter-spacing: .02em; }
 @media (max-width: 560px) { .vin-list .input { width: 100%; } }
 .callout { padding: 12px 14px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line); font-size: var(--fs-sm); line-height: 1.45; }
+.callout.clash { display: flex; gap: 10px; background: var(--pending-bg); border-color: color-mix(in oklab, var(--pending) 35%, var(--surface)); }
+.callout.clash .icon { color: var(--pending); flex: none; margin-top: 2px; }
+.callout.clash a { text-decoration: underline; text-underline-offset: 2px; }
+.trip-clash { padding: 0 16px 12px; }
 .energy-note > .grow { flex: 1 1 0; min-width: 200px; }
 .energy-key { display: inline-flex; gap: 2px; flex: none; }
 .energy-key i { display: block; width: 12px; height: 10px; border-radius: 2px; }

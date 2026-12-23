@@ -21,6 +21,8 @@ import { notifyChannels, notifyDriver } from "../notify";
 import { redactPath, reportError, scrub } from "../alerts";
 import { carbonFor } from "../energy";
 import { handlePublicMarket } from "../market";
+import { clashes } from "../../shared/booking/overlap";
+import { DEFAULT_TZ, fmtDay, fmtRange } from "../../src/app/format";
 import { findBays, type BayOption } from "../../shared/booking/find";
 import { BadReport, fleetSiteReports, reportSite } from "../sitereports";
 import { depotPlan, dispatchDepot, energyRow } from "../depot";
@@ -118,8 +120,24 @@ async function fleetVehicle(ctx: Ctx, fleetId: string, ref: { vehicle_id?: unkno
   return plate ? (await ctx.store.listVehicles(fleetId)).find((v) => normalizePlate(v.plate) === plate) ?? null : null;
 }
 
+/** This truck's other bookings that share any of this time (shared/booking/overlap.ts). */
+async function truckClashes(ctx: Ctx, vehicle: Vehicle, start: Date, end: Date, ignoreId?: string): Promise<BookingRow[]> {
+  if (!(end > start)) return []; // the time itself is checked where the booking is made
+  const rows = await ctx.store.listBookings(vehicle.fleet_id, { from: iso(start), to: iso(end), limit: 1000 });
+  return clashes(rows, vehicle.id, start, end, [ignoreId]);
+}
+
+/** One truck can't be in two places: say so, unless the caller has already said it's intended. */
+async function refuseClash(ctx: Ctx, vehicle: Vehicle, startAt: string, endAt: string, ignoreId?: string) {
+  const [c] = await truckClashes(ctx, vehicle, new Date(startAt), new Date(endAt), ignoreId);
+  if (!c) return;
+  const loc = (await ctx.store.getObject<Location>("locations", c.cpo_country_code, c.cpo_party_id, c.location_id))?.data;
+  const tz = loc?.time_zone || DEFAULT_TZ;
+  throw new ApiError(409, `${c.plate} is already booked at ${loc?.name ?? c.location_id}, ${fmtDay(c.start_at, ctx.now(), tz)}, ${fmtRange(c.start_at, c.end_at, tz)} (${c.authorization_reference})`, "TRUCK_ALREADY_BOOKED");
+}
+
 /** Bays this truck can book around a time, ready to post back as a booking (shared/booking/find.ts). */
-async function slots(ctx: Ctx, fleetId: string, q: URLSearchParams): Promise<{ vehicle: { id: string; name: string; plate: string }; options: BayOption[] }> {
+async function slots(ctx: Ctx, fleetId: string, q: URLSearchParams): Promise<{ vehicle: { id: string; name: string; plate: string }; options: (BayOption & { already_booked: { booking_id: string; reference: string; start_at: string; end_at: string } | null })[] }> {
   if (!q.get("vehicle_id") && !q.get("plate")) throw new ApiError(400, "Say which truck: plate or vehicle_id");
   const vehicle = await fleetVehicle(ctx, fleetId, { vehicle_id: q.get("vehicle_id"), plate: q.get("plate") });
   if (!vehicle) throw new ApiError(404, "Vehicle not found");
@@ -134,7 +152,16 @@ async function slots(ctx: Ctx, fleetId: string, q: URLSearchParams): Promise<{ v
   if (!q.get("lat") !== !q.get("lon")) throw new ApiError(400, "Send lat and lon together");
   const near = q.get("lat") ? { lat: num("lat", 0, -90, 90), lon: num("lon", 0, -180, 180), radiusKm: num("radius_km", 50, 1, 1000) } : null;
   const options = findBays(await network(ctx), vehicle, { at, near, minutes: num("minutes", 45, 5, 1440), flexMinutes: num("flex_minutes", 120, 0, 1440), limit: Math.round(num("limit", 10, 1, 50)) }, ctx.now());
-  return { vehicle: { id: vehicle.id, name: vehicle.name, plate: vehicle.plate }, options };
+  // The same warning a planner gets: this truck's own bookings at each option's time.
+  const times = options.flatMap((o) => [Date.parse(o.start_at), Date.parse(o.end_at)]);
+  const own = times.length ? await truckClashes(ctx, vehicle, new Date(Math.min(...times)), new Date(Math.max(...times))) : [];
+  return {
+    vehicle: { id: vehicle.id, name: vehicle.name, plate: vehicle.plate },
+    options: options.map((o) => {
+      const [c] = clashes(own, vehicle.id, new Date(o.start_at), new Date(o.end_at));
+      return { ...o, already_booked: c ? { booking_id: c.id, reference: c.authorization_reference, start_at: c.start_at, end_at: c.end_at } : null };
+    }),
+  };
 }
 
 async function clientError(ctx: Ctx, req: Request): Promise<{ ref: string }> {
@@ -577,7 +604,7 @@ async function fleetRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: stri
       return json({ bookings, events, server_time: iso(ctx.now()) });
     }
     if (!id && m === "POST") {
-      const b = await body<{ vehicle_id?: string; plate?: string; driver_id?: string | null; cpo_country_code: string; cpo_party_id: string; booking_location_id: string; start_at: string; end_at: string; power_required_kw?: number | null; notes?: string | null }>(req);
+      const b = await body<{ vehicle_id?: string; plate?: string; driver_id?: string | null; cpo_country_code: string; cpo_party_id: string; booking_location_id: string; start_at: string; end_at: string; power_required_kw?: number | null; notes?: string | null; allow_overlap?: boolean }>(req);
       const vehicle = await fleetVehicle(ctx, fleetId, b);
       if (!vehicle) throw new ApiError(404, "Vehicle not found");
       // A system that didn't hear our answer sends the booking again. The same truck, bay and time
@@ -593,6 +620,7 @@ async function fleetRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: stri
         const d = await ctx.store.getDriver(b.driver_id);
         if (!d || d.fleet_id !== fleetId) throw new ApiError(404, "Driver not found");
       }
+      if (b.allow_overlap !== true) await refuseClash(ctx, vehicle, b.start_at, b.end_at);
       const row = await createBooking(ctx, {
         fleet_id: fleetId, user_id: user.apiKey ? null : user.id, api_key_id: user.apiKey?.id ?? null, vehicle, driver_id: b.driver_id ?? null, cpo_country_code: b.cpo_country_code,
         cpo_party_id: b.cpo_party_id, booking_location_id: b.booking_location_id, start_at: b.start_at, end_at: b.end_at,
@@ -638,8 +666,9 @@ async function fleetRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: stri
     if (action === "smart-charging" && m === "DELETE") return json(await clearSmartCharging(ctx, row));
     if (m === "POST" && action === "change") {
       if (!vehicle) throw new ApiError(409, "The vehicle for this booking was deleted");
-      const b = await body<{ start_at: string; end_at: string; power_required_kw?: number | null }>(req);
+      const b = await body<{ start_at: string; end_at: string; power_required_kw?: number | null; allow_overlap?: boolean }>(req);
       if (!b.start_at || !b.end_at || !(new Date(b.end_at) > new Date(b.start_at))) throw new ApiError(400, "Pick a valid new time");
+      if (b.allow_overlap !== true) await refuseClash(ctx, vehicle, b.start_at, b.end_at, row.id);
       return json(await changeBooking(ctx, row, vehicle, b.start_at, b.end_at, b.power_required_kw));
     }
     if (m === "POST" && action === "cancel") {
