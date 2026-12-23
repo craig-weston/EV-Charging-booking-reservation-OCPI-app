@@ -41,8 +41,10 @@ Book screen, in the booking's details and, for the driver, on the pass.
   its confirmation turns up later, the booking is updated to match, so check before booking elsewhere.
   If the operator receives the request but never decides, the booking stays Pending. There's no
   automatic time limit, and you can cancel it.
-- **Overlaps are your choice to avoid.** The app doesn't stop you booking one truck in two places at
-  once. An operator may refuse it.
+- **One truck, two places.** If the truck already has a booking at that time, the app warns you and shows
+  which one. You can still go ahead, for example to hold a spare while you decide. You'd be liable for
+  both, and an operator may refuse. Bookings back to back are fine, but the app doesn't check there's
+  time to drive between them.
 
 ## Changing the time
 
@@ -179,7 +181,7 @@ them from there and enforces only the ones marked below; the rest are yours.
 | Grace at the end | `late_stop_allowed`, `late_stop_time` | None | Shown |
 | Shortest and longest booking | `min_booking_duration`, `max_booking_duration` | One step; 240 minutes | Yes |
 | Start times | `timeslot_increment` on the calendar | Every 15 minutes | Yes |
-| One truck in two bookings | `overlapping_bookings_allowed` | | No |
+| One truck in two bookings | `overlapping_bookings_allowed` | | Not read. We warn the planner about any overlap |
 | Your full terms | `booking_terms` (a link) | No link is shown | |
 
 Fees go in a tariff linked to the bookable bay, with the `booking` restriction set to `BOOKING`,

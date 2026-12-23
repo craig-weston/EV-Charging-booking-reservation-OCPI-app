@@ -3,6 +3,8 @@ import type { BookingEvent, BookingRow } from "../../shared/model";
 import type { CanceledReason } from "../../shared/ocpi/types";
 import { CANCEL_REASON_LABEL, FLEET_CANCEL_REASONS, START_METHOD_LABEL } from "../../shared/booking/labels";
 import { suggestSlots } from "../../shared/booking/slots";
+import { clashes } from "../../shared/booking/overlap";
+import { ClashNote } from "../components/ClashNote";
 import { canChange, cancelTerms, deadlines } from "../../shared/booking/terms";
 import { summarizeTariffs } from "../../shared/booking/tariffs";
 import { MINUTE, startOfLocalDay } from "../../shared/util";
@@ -69,6 +71,8 @@ export function BookingDrawer({ id, onClose }: { id: string; onClose(): void }) 
   const mine = events.filter((e) => e.booking_id === b.id).sort((x, y) => x.at.localeCompare(y.at));
   const durMin = Math.round((new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / MINUTE);
 
+  const newEnd = newStart ? new Date(newStart.getTime() + newDur * MINUTE) : null;
+  const clash = mode === "change" && newStart && newEnd ? clashes(bookings, b.vehicle_id, newStart, newEnd, [b.id])[0] : undefined;
   const faulted = isFaultStatus(chargerStatus(network, b));
   const run = async (label: string, fn: () => Promise<BookingRow | unknown>, done?: string) => {
     setBusy(label);
@@ -121,9 +125,10 @@ export function BookingDrawer({ id, onClose }: { id: string; onClose(): void }) 
                 ))}
               </div>
               <Seg label="Duration" value={String(newDur)} onChange={(v) => setNewDur(Number(v))} options={[30, 45, 60, 90, 120].filter((d) => d >= (terms?.min_booking_duration ?? 0) && d <= (terms?.max_booking_duration ?? 600)).map((d) => ({ value: String(d), label: fmtDuration(d) }))} />
+              <ClashNote clash={clash} />
               <div className="row gap-8">
-                <button className="btn primary" disabled={!newStart || busy === "change"} onClick={() => newStart && run("change", () => api("POST", `/fleets/${fleetId}/bookings/${b.id}/change`, { start_at: newStart.toISOString(), end_at: new Date(newStart.getTime() + newDur * MINUTE).toISOString() }), "Change requested. Waiting for the operator")}>
-                  {busy === "change" && <Spinner />}Request {newStart ? fmtRange(newStart, new Date(newStart.getTime() + newDur * MINUTE), tz) : "change"}
+                <button className="btn primary" disabled={!newStart || busy === "change"} onClick={() => newStart && run("change", () => api("POST", `/fleets/${fleetId}/bookings/${b.id}/change`, { start_at: newStart.toISOString(), end_at: new Date(newStart.getTime() + newDur * MINUTE).toISOString(), ...(clash ? { allow_overlap: true } : {}) }), "Change requested. Waiting for the operator")}>
+                  {busy === "change" && <Spinner />}{clash ? "Move anyway to" : "Request"} {newStart ? fmtRange(newStart, new Date(newStart.getTime() + newDur * MINUTE), tz) : "change"}
                 </button>
                 <button className="btn ghost" onClick={() => setMode("none")}>Keep current time</button>
               </div>

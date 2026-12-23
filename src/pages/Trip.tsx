@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { BookingRow } from "../../shared/model";
 import { CITIES } from "../map/ukmap";
 import { useApp } from "../app/state";
+import { clashes } from "../../shared/booking/overlap";
+import { ClashNote } from "../components/ClashNote";
 import { ApiFailure } from "../app/backend";
 import { DEFAULT_TZ, fmtDay, fmtDuration, fmtRange, fmtTime } from "../app/format";
 import { DEFAULT_KWH_PER_KM, planTrip, type TripPlan } from "../app/trip";
@@ -83,6 +85,7 @@ export function TripPage() {
         const row = await api<BookingRow>("POST", `/fleets/${fleetId}/bookings`, {
           vehicle_id: vehicle.id, driver_id: driverId || null, cpo_country_code: s.bl.country_code, cpo_party_id: s.bl.party_id,
           booking_location_id: s.bl.id, start_at: s.slot.start.toISOString(), end_at: s.slot.end.toISOString(), power_required_kw: null,
+          ...(clash ? { allow_overlap: true } : {}),
           notes: `Trip ${fromName} to ${toName}, stop ${i + 1} of ${plan.stops.length}`,
         });
         upsertBooking(row);
@@ -96,6 +99,9 @@ export function TripPage() {
     const ok = results.filter((r) => typeof r === "string").length;
     toast(ok === plan.stops.length ? `All ${ok} stops requested` : `${ok} of ${plan.stops.length} stops requested`, ok === plan.stops.length ? "info" : "bad");
   };
+  // Stops at a time this truck is already booked somewhere else (its own trip's bookings don't count).
+  const own = booked.filter((x): x is string => typeof x === "string");
+  const clash = plan && vehicle ? plan.stops.flatMap((s, i) => (typeof booked[i] === "string" ? [] : clashes(bookings, vehicle.id, s.slot.start, s.slot.end, own)))[0] : undefined;
   const allBooked = !!plan && plan.stops.length > 0 && plan.stops.every((_, i) => typeof booked[i] === "string");
   const from = CITIES.find((c) => c.name === fromName), to = CITIES.find((c) => c.name === toName);
 
@@ -197,12 +203,13 @@ export function TripPage() {
                   <li className="trip-end"><span className="trip-dot bad" aria-hidden="true" /><div><b>Can't reach {toName}</b><div className="xs" style={{ color: "var(--bad)" }}>{plan.problem}</div></div></li>
                 )}
               </ol>
+              {plan.ok && clash && !booking && <div className="trip-clash"><ClashNote clash={clash} /></div>}
               {plan.ok && plan.stops.length > 0 && vehicle && (
                 <div className="trip-foot">
                   <Plate plate={vehicle.plate} size="sm" />
                   <span className="grow small muted">{allBooked ? "Every stop is requested. Operators confirm each one." : `Requests ${plan.stops.length} ${plan.stops.length === 1 ? "booking" : "bookings"} at the times shown.`}</span>
                   <button className="btn primary" disabled={booking || allBooked} onClick={() => void bookAll()}>
-                    {booking ? <Spinner /> : <Icon name="book" size="sm" />}{allBooked ? "All booked" : booked.some((x) => typeof x === "object") ? "Retry the rest" : `Book ${plan.stops.length === 1 ? "this stop" : `all ${plan.stops.length} stops`}`}
+                    {booking ? <Spinner /> : <Icon name="book" size="sm" />}{allBooked ? "All booked" : booked.some((x) => typeof x === "object") ? "Retry the rest" : clash ? "Book anyway" : `Book ${plan.stops.length === 1 ? "this stop" : `all ${plan.stops.length} stops`}`}
                   </button>
                 </div>
               )}

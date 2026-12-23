@@ -5,6 +5,8 @@ import { ACCESS_LABEL, START_METHOD_LABEL, VEHICLE_TYPE_LABEL, connectorLabel } 
 import { bookableDays, availableWindows, checkSlot, durationLimits, suggestSlots } from "../../shared/booking/slots";
 import { deadlines } from "../../shared/booking/terms";
 import { estimateCost } from "../../shared/booking/tariffs";
+import { clashes } from "../../shared/booking/overlap";
+import { ClashNote } from "../components/ClashNote";
 import { averageEnergyPrice, energyPriceAt, hasTimeOfUse } from "../../shared/energy/price";
 import { HALF_HOUR, carbonBand } from "../../shared/energy/carbon";
 import { slotEnergy, smartPicks } from "../../shared/energy/timing";
@@ -42,7 +44,7 @@ function atLocal(day: Date, hhmm: string) {
 }
 
 export function BookPage() {
-  const { vehicles, drivers, network, now, api, toast, upsertBooking, bookings, loaded, fleetId, refreshNetwork, backend } = useApp();
+  const { vehicles, drivers, network, now, api, toast, upsertBooking, bookings, loaded, fleetId, refreshNetwork, refreshBookings, backend } = useApp();
   const route = useRoute();
   const p = route.params;
   const active = vehicles.filter((v) => v.active);
@@ -168,6 +170,12 @@ export function BookPage() {
   const cost = option && start ? estimateCost(option.tariff, duration, power ?? option.assessment.usableKw, vehicle?.battery_kwh, slotPrice) : null;
   const result = resultId ? bookings.find((b) => b.id === resultId) ?? null : null;
 
+  // One truck, two places: warn before sending. The server checks too, in case a colleague just booked it.
+  const clash = start && end ? clashes(bookings, vehicle?.id, start, end)[0] : undefined;
+  const clashKey = `${vehicle?.id}|${start?.getTime()}|${duration}`;
+  const [serverClash, setServerClash] = useState<{ key: string; text: string } | null>(null);
+  const clashText = serverClash?.key === clashKey ? serverClash.text : null;
+
   const submit = async () => {
     if (!vehicle || !bl || !start || !end || !fleetId) return;
     setSubmitting(true);
@@ -176,12 +184,18 @@ export function BookPage() {
       const row = await api<BookingRow>("POST", `/fleets/${fleetId}/bookings`, {
         vehicle_id: vehicle.id, driver_id: driverId || null, cpo_country_code: bl.country_code, cpo_party_id: bl.party_id,
         booking_location_id: bl.id, start_at: start.toISOString(), end_at: end.toISOString(), power_required_kw: power, notes: notes || null,
+        ...(clash || clashText ? { allow_overlap: true } : {}),
       });
       upsertBooking(row);
       setResultId(row.id);
       if (row.reservation_status === "FAILED") setError("The operator didn't accept the request. Try another time or site.");
     } catch (e) {
       const msg = e instanceof ApiFailure ? e.message : "Couldn't send the booking request";
+      if (e instanceof ApiFailure && e.code === "TRUCK_ALREADY_BOOKED") {
+        setServerClash({ key: clashKey, text: `${msg}. Book anyway only if you mean to hold both.` });
+        void refreshBookings().catch(() => undefined);
+        return;
+      }
       setError(msg);
       toast(msg, "bad");
       void refreshNetwork().catch(() => undefined);
@@ -331,7 +345,7 @@ export function BookPage() {
               start={start} setStart={(d) => { setStart(d); setResultId(null); }} duration={duration} setDuration={setDuration} lim={lim!}
               startOptions={startOptions} pickerDay={pickerDay} now={now} check={check} dl={dl} cost={cost}
               power={power} setPower={setPower} drivers={drivers} driverId={driverId} setDriverId={setDriverId}
-              notes={notes} setNotes={setNotes} submitting={submitting} submit={submit} error={error} result={result}
+              notes={notes} setNotes={setNotes} submitting={submitting} submit={submit} error={error} result={result} clash={clash} clashText={clashText}
               desired={desired}
             />
           ) : (
@@ -576,7 +590,7 @@ function SitePanel(props: {
   startOptions: Date[]; pickerDay: Date; now: Date; check: ReturnType<typeof checkSlot> | null; dl: ReturnType<typeof deadlines> | null;
   cost: ReturnType<typeof estimateCost> | null; power: number | null; setPower(n: number): void;
   drivers: { id: string; name: string }[]; driverId: string; setDriverId(s: string): void; notes: string; setNotes(s: string): void;
-  submitting: boolean; submit(): void; error: string | null; result: BookingRow | null; desired: Date;
+  submitting: boolean; submit(): void; error: string | null; result: BookingRow | null; desired: Date; clash: BookingRow | undefined; clashText: string | null;
 }) {
   const { site, option, vehicle, start, duration, now, dl, cost, result } = props;
   const bl: BookingLocation = option.bl;
@@ -769,6 +783,7 @@ function SitePanel(props: {
             {t?.booking_terms && <><dt>Terms</dt><dd><a href={t.booking_terms} target="_blank" rel="noreferrer">Operator booking terms</a></dd></>}
           </dl>
         )}
+        <ClashNote clash={props.clash} server={props.clashText} />
         {props.error && <div className="error-text" role="alert">{props.error}</div>}
       </div>
       <div className="summary-bar">
@@ -781,7 +796,7 @@ function SitePanel(props: {
           ) : <span className="muted small">Choose a time</span>}
         </div>
         <button className="btn primary lg" disabled={!props.check?.ok || props.submitting || !option.assessment.ok} onClick={props.submit}>
-          {props.submitting ? <Spinner label="Sending" /> : null}Request booking
+          {props.submitting ? <Spinner label="Sending" /> : null}{props.clash || props.clashText ? "Book anyway" : "Request booking"}
         </button>
       </div>
     </section>
