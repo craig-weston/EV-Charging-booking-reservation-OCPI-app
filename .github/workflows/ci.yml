@@ -99,7 +99,6 @@ jobs:
         working-directory: tests/sql
         run: |
           createdb depotcharge_test
-          psql -v ON_ERROR_STOP=1 -d depotcharge_test -f supabase_stub.sql \
-            -f ../../supabase/migrations/20261020000000_init.sql \
-            -f ../../supabase/migrations/20261021000000_security.sql \
-            -f rls_check.sql
+          psql -v ON_ERROR_STOP=1 -q -d depotcharge_test -f supabase_stub.sql
+          for f in ../../supabase/migrations/*.sql; do echo "$f"; psql -v ON_ERROR_STOP=1 -q -d depotcharge_test -f "$f"; done
+          psql -v ON_ERROR_STOP=1 -d depotcharge_test -f rls_check.sql

@@ -35,7 +35,7 @@ export async function lookupPlate(d: Pick<MarketDeps, "now" | "transport"> & { e
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   let res: Response;
   try {
-    res = await d.transport(new Request(DVLA, { method: "POST", signal: ctl.signal, headers: { "x-api-key": key, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ registrationNumber: plate }) }));
+    res = await d.transport(new Request(DVLA, { method: "POST", redirect: "manual", signal: ctl.signal, headers: { "x-api-key": key, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ registrationNumber: plate }) }));
   } catch {
     throw new PlateError("DVLA's lookup didn't answer. Try again in a moment", 504);
   } finally { clearTimeout(timer); }

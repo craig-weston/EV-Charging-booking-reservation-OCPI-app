@@ -1170,6 +1170,11 @@ mark.unset { background: var(--pending-bg); color: var(--pending); border-radius
 .legal-foot nav { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .legal-foot nav a { color: var(--muted); }
 .legal-foot.compact { padding: 0; width: auto; align-items: center; text-align: center; }
+.foot-certs { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.legal-foot.compact .foot-certs { justify-content: center; }
+.foot-certs li > * { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 12px 5px 9px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); color: var(--ink-2); text-decoration: none; }
+.foot-certs a:hover { border-color: var(--ok); }
+.foot-certs .icon { color: var(--ok); }
 .cert-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
 .cert { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .cert-mark { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--ok-bg); color: var(--ok); font-weight: 800; }

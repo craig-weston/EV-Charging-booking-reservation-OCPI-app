@@ -41,7 +41,8 @@ npx wrangler dev                 # builds, then serves on http://localhost:8787
    (hashed operator tokens, audit log, read-only browser access, the retention job), then the later
    ones (for example `20261027000000_api_keys.sql`). Don't skip `20261031000000_grants.sql`: newer
    Supabase projects give the API roles no access to new tables, and without it the app shows
-   "permission denied for table …". With the Supabase CLI instead:
+   "permission denied for table …". `20261223000000_mfa_in_rls.sql` makes the database enforce two-step
+   verification as the API does; run it on an existing project too. With the Supabase CLI instead:
    `supabase link` then `supabase db push`. When you update, run any new migration the same way.
 4. **Authentication → Sign In / Providers → Email**: keep "Confirm email" on (invite links survive
    the confirmation step), turn on **Secure password change**, set **Minimum password length to
@@ -269,8 +270,9 @@ RLS check without Supabase (any Postgres 15+):
 ```bash
 createdb depotcharge_test
 cd tests/sql
-psql -d depotcharge_test -f supabase_stub.sql -f ../../supabase/migrations/20261020000000_init.sql \
-  -f ../../supabase/migrations/20261021000000_security.sql -f rls_check.sql
+psql -d depotcharge_test -f supabase_stub.sql
+for f in ../../supabase/migrations/*.sql; do psql -d depotcharge_test -f "$f"; done
+psql -v ON_ERROR_STOP=1 -d depotcharge_test -f rls_check.sql
 ```
 
 ## Operating notes

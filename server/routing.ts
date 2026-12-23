@@ -121,7 +121,7 @@ async function fromOrs(d: MarketDeps, key: string, from: (typeof CITIES)[number]
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   let res: Response;
   try {
-    res = await d.transport(new Request(`${ORS}/${profile}/geojson`, { method: "POST", signal: ctl.signal, headers: { Authorization: key, "Content-Type": "application/json", Accept: "application/geo+json, application/json" }, body: JSON.stringify(body) }));
+    res = await d.transport(new Request(`${ORS}/${profile}/geojson`, { method: "POST", redirect: "manual", signal: ctl.signal, headers: { Authorization: key, "Content-Type": "application/json", Accept: "application/geo+json, application/json" }, body: JSON.stringify(body) }));
   } catch {
     throw new RouteUnavailable("The routing service didn't answer", 504);
   } finally { clearTimeout(timer); }

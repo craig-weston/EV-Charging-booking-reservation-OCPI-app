@@ -306,14 +306,14 @@ export async function dispatchDepot(ctx: Ctx, row: FleetEnergyRow, depot: Depot,
           // Giving power back needs OCPP 2.1.
           const version = c.ocpp_version === "2.1" || JSON.stringify(request).includes("CentralSetpoint") ? "2.1" : "2.0.1";
           const url = `${c.base_url}/ocpp/${version}/smartcharging/setChargingProfile?identifier=${encodeURIComponent(charger.station_id)}&tenantId=${encodeURIComponent(c.tenant_id)}&callbackUrl=${encodeURIComponent(answer)}`;
-          const res = await ctx.transport(new Request(url, { method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json", ...(secret ? { Authorization: `Bearer ${secret}` } : {}) }, body: JSON.stringify(request) }));
+          const res = await ctx.transport(new Request(url, { method: "POST", redirect: "manual", signal: ctl.signal, headers: { "Content-Type": "application/json", ...(secret ? { Authorization: `Bearer ${secret}` } : {}) }, body: JSON.stringify(request) }));
           const conf = res.ok ? citrineConfirmation(await res.json().catch(() => null)) : { ok: false, message: undefined };
           results.push(res.ok && conf.ok
             ? { charger_id: charger.id, ok: true, status: res.status, message: "Sent, waiting for the charger's answer", answer: "waiting" }
             : { charger_id: charger.id, ok: false, status: res.status, message: res.ok ? `CitrineOS: ${conf.message}` : `CitrineOS refused it (${res.status})` });
         } else {
           const body = JSON.stringify({ type: "ocpp.set_charging_profile", station_id: charger.station_id, depot_id: depot.id, charger_id: charger.id, sent_at: at, request, answer_url: answer, report_url: report });
-          const res = await ctx.transport(new Request(c.url, { method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json", ...(secret ? { "Depotcharge-Signature": await signature(secret, body, ctx.now()) } : {}) }, body }));
+          const res = await ctx.transport(new Request(c.url, { method: "POST", redirect: "manual", signal: ctl.signal, headers: { "Content-Type": "application/json", ...(secret ? { "Depotcharge-Signature": await signature(secret, body, ctx.now()) } : {}) }, body }));
           results.push({ charger_id: charger.id, ok: res.ok, status: res.status, message: res.ok ? "Taken by the depot's system" : `Refused (${res.status})` });
         }
       } catch (e) {

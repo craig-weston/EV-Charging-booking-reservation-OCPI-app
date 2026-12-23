@@ -267,8 +267,8 @@ function Certificates({ onSaved }: { onSaved(): void }) {
     <MoreRow icon="badgeCheck" title="Certificates" summary={summary} tone={valid.length ? (renewSoon ? "warn" : "ok") : list?.length ? "bad" : undefined} id="certificates">
       <div className="stack gap-12">
         <p className="small muted" style={{ margin: 0 }}>
-          Add a certificate once it's issued to your organisation. It shows on the sign-in and security pages with a link to the public
-          certificate search, and disappears when it expires. For the official badge, use the files your certification body gives you.
+          Add a certificate once it's issued to your organisation. It shows in the footer of the public pages
+          and the sign-in screen, and on the security page, with a link to the public certificate search, and disappears when it expires. For the official badge, use the files your certification body gives you.
         </p>
         {!list ? <div className="skeleton" style={{ height: 44 }} /> : list.length === 0 && !draft ? (
           <p className="small">No certificates yet.</p>

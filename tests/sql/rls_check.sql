@@ -1,8 +1,17 @@
 -- RLS smoke test: two fleets, two users; each user only sees their own fleet's rows.
 \set ON_ERROR_STOP on
--- Migrations after the first two (CI applies those two on the command line).
-\ir ../../supabase/migrations/20261027000000_api_keys.sql
-\ir ../../supabase/migrations/20261031000000_grants.sql
+-- Every migration has been applied already (oldest first). Whatever they add later, a new table
+-- must have row level security on, and browsers may only read the tables listed here.
+do $$ declare t text; allowed text[] := array['fleets','fleet_members','platform_admins','platform_settings','vehicles','drivers','bookings','booking_events','ocpi_objects']; begin
+  for t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity loop
+    raise exception 'table % has no row level security', t;
+  end loop;
+  for t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' loop
+    if has_table_privilege('authenticated', 'public.' || t, 'select') and not t = any (allowed) then raise exception 'browsers can read %', t; end if;
+    if has_table_privilege('authenticated', 'public.' || t, 'insert, update, delete, truncate') then raise exception 'browsers can write to %', t; end if;
+    if has_table_privilege('anon', 'public.' || t, 'select') and t <> 'platform_settings' then raise exception 'signed-out browsers can read %', t; end if;
+  end loop;
+end $$;
 -- The app's server role must reach every table (newer Supabase projects grant nothing by default).
 do $$ declare t text; begin
   for t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' loop
@@ -79,6 +88,39 @@ do $$ begin
   raise exception 'viewer insert accepted';
 exception when insufficient_privilege then null; end $$;
 reset role;
+
+-- Two-step verification counts in the database too, not only in the API.
+insert into auth.mfa_factors (user_id, status) values ('00000000-0000-0000-0000-00000000000b', 'unverified');
+set role authenticated;
+do $$ begin
+  if (select count(*) from public.vehicles) <> 1 then raise exception 'a half set-up factor must not lock anyone out'; end if;
+end $$;
+reset role;
+update auth.mfa_factors set status = 'verified';
+set role authenticated;
+do $$ begin
+  if (select count(*) from public.vehicles) <> 0 then raise exception 'password alone reads vehicles of an account with two-step verification'; end if;
+  if (select count(*) from public.fleets) <> 0 then raise exception 'password alone reads the fleet'; end if;
+  if (select count(*) from public.drivers) + (select count(*) from public.bookings) <> 0 then raise exception 'password alone reads drivers or bookings'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000b","aal":"aal2"}', false);
+do $$ begin
+  if (select count(*) from public.vehicles) <> 1 then raise exception 'a two-step session must see its fleet'; end if;
+end $$;
+reset role;
+-- A fleet that requires it: members without a factor see nothing until they have used one.
+update public.fleets set require_mfa = true where id = '10000000-0000-0000-0000-00000000000a';
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal1"}', false);
+do $$ begin
+  if (select count(*) from public.vehicles) <> 0 then raise exception 'the fleet requires two-step verification'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","aal":"aal2"}', false);
+do $$ begin
+  if (select count(*) from public.vehicles) <> 1 then raise exception 'two-step session of user A'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
 
 set role anon;
 do $$ begin

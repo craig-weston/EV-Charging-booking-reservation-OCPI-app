@@ -114,6 +114,7 @@ async function sendTwilio(ctx: Ctx, channel: NotifyChannel, to: string, body: st
   try {
     const res = await ctx.transport(new Request(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
       method: "POST",
+      redirect: "manual",
       headers: { Authorization: "Basic " + btoa(`${sid}:${e.TWILIO_AUTH_TOKEN}`), "Content-Type": "application/x-www-form-urlencoded" },
       body: form,
     }));

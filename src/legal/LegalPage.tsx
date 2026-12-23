@@ -1,9 +1,9 @@
 // Public legal pages (#/legal/<doc>): readable signed out, linked from sign-in, settings and passes.
 import { useEffect } from "react";
-import type { AppConfig } from "../../shared/model";
+import type { AppConfig, Certification } from "../../shared/model";
 import { href } from "../app/router";
 import { applyBrand } from "../app/brand";
-import { BrandMark } from "../ui/ui";
+import { BrandMark, Icon } from "../ui/ui";
 import { LEGAL_DOCS, LEGAL_UPDATED, LegalDocument, type LegalDocId } from "./documents";
 
 export function LegalPage({ config, doc }: { config: AppConfig; doc?: string }) {
@@ -35,6 +35,24 @@ export function LegalPage({ config, doc }: { config: AppConfig; doc?: string }) 
   );
 }
 
+/**
+ * Certificates in the footer: only ones a platform admin has entered (Security & compliance →
+ * Certificates) and that are valid today, each linking to where anyone can check it. No certificate,
+ * no badge: a badge without one would be a false claim. This is our own wording and mark; the
+ * official artwork is licensed to certificate holders by their certification body.
+ */
+function CertificationFooter({ list }: { list: Certification[] }) {
+  if (!list.length) return null;
+  return (
+    <ul className="foot-certs" aria-label="Certifications">
+      {list.map((c) => {
+        const text = <><Icon name="badgeCheck" size="sm" /><span><b>{c.scheme} certified</b> until {new Date(`${c.expires_on}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</span></>;
+        return <li key={`${c.scheme}-${c.certificate_number}`}>{c.verify_url ? <a href={c.verify_url} target="_blank" rel="noreferrer" title={`Certificate ${c.certificate_number}. Check it on the public register`}>{text}</a> : <span>{text}</span>}</li>;
+      })}
+    </ul>
+  );
+}
+
 /** Company disclosure line and legal links (Companies Act trading disclosures). */
 export function LegalFooter({ config, compact }: { config: AppConfig; compact?: boolean }) {
   const i = config.legal;
@@ -43,6 +61,7 @@ export function LegalFooter({ config, compact }: { config: AppConfig; compact?: 
       <nav aria-label="Legal">
         {LEGAL_DOCS.filter((d) => !compact || ["privacy", "terms", "cookies", "security"].includes(d.id)).map((d) => <a key={d.id} href={href(`/legal/${d.id}`)}>{d.short}</a>)}
       </nav>
+      <CertificationFooter list={config.certifications ?? []} />
       {i.company_name && (
         <p>
           {config.brand.name} is provided by {i.company_name}{i.company_number ? `, registered in ${i.place_of_registration || "England and Wales"} no. ${i.company_number}` : ""}

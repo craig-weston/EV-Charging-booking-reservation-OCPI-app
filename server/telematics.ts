@@ -35,11 +35,12 @@ export function matchVehicle(vehicles: Vehicle[], vinToId: Record<string, string
   return plate ? vehicles.find((v) => plateKey(v.plate) === plate) ?? null : null;
 }
 
+// Redirects are never followed: a 307 would hand the client secret to wherever it points.
 async function call(ctx: Ctx, req: Request): Promise<Response> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
-    return await ctx.transport(new Request(req, { signal: ctl.signal }));
+    return await ctx.transport(new Request(req, { signal: ctl.signal, redirect: "manual" }));
   } finally {
     clearTimeout(timer);
   }

@@ -120,8 +120,8 @@ export function parseNextLink(link: string | null): string | null {
   return m ? m[1] : null;
 }
 
-/** Path segments after a prefix, ignoring empty segments (tolerates trailing slashes). */
+/** Path segments after a prefix, ignoring empty segments (tolerates trailing slashes). Null if the path isn't valid. */
 export function segmentsAfter(pathname: string, prefix: string): string[] | null {
   if (!pathname.startsWith(prefix)) return null;
-  return pathname.slice(prefix.length).split("/").filter(Boolean).map(decodeURIComponent);
+  try { return pathname.slice(prefix.length).split("/").filter(Boolean).map(decodeURIComponent); } catch { return null; }
 }

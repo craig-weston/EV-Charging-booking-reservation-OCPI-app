@@ -6,9 +6,10 @@ import type { AuditEntry, BookingRow, Fleet, FleetInvite } from "../shared/model
 import type { Token } from "../shared/ocpi/types";
 import { createLocalCtx, dispatch } from "../server/dispatch";
 import type { AuthUser } from "../server/context";
-import { RateLimiter, checkLogo, sharedLimits, type RateLimitBinding, openSecret, sealSecret, sha256Hex, withSecurityHeaders } from "../server/security";
+import { BodyTooLarge, RateLimiter, checkLogo, isPublicHost, rateKey, readLimited, sharedLimits, type RateLimitBinding, openSecret, sealSecret, sha256Hex, withSecurityHeaders } from "../server/security";
 import { guard, noteOutcome } from "../server/live";
 import { ocpiCall, ocpiPullAll, redactSecrets } from "../server/ocpi/client";
+import { fetchRfms } from "../server/telematics";
 import { MemoryStore } from "../server/store/memory";
 import { assertPartnerUrl } from "../server/ocpi/registration";
 import { passExpired } from "../server/api/router";
@@ -362,4 +363,69 @@ test("database errors never reach users, even when they carry a 4xx status", asy
   assert.equal(r.status, 500);
   assert.match(r.error!.message, /^Something went wrong on our side \(reference [0-9a-f]{8}\)$/);
   assert.doesNotMatch(r.error!.message, /permission|table/);
+});
+
+// ---- December 2026 review
+
+test("rate limits count an IPv6 connection by its /64, so hopping addresses doesn't help", async () => {
+  const at = (ip: string) => new Request("https://app.example/api/pass/x", { headers: { "CF-Connecting-IP": ip } });
+  assert.equal(rateKey(at("203.0.113.9")), "203.0.113.9");
+  assert.equal(rateKey(at("::ffff:203.0.113.9")), "203.0.113.9");
+  assert.equal(rateKey(at("2a00:23c5:0012:3400:1:2:3:4")), rateKey(at("2a00:23c5:12:3400::ffff")));
+  assert.notEqual(rateKey(at("2a00:23c5:12:3400::1")), rateKey(at("2a00:23c5:12:3401::1")));
+  assert.equal(rateKey(at("2a00:23c5::1")), "2a00:23c5:0:0::/64");
+  const rl = new RateLimiter();
+  let refused = 0;
+  for (let i = 0; i < 40; i++) if ((await guard(at(`2a00:23c5:12:3400::${i.toString(16)}`), rl, 1_000_000))?.status === 429) refused++;
+  assert.equal(refused, 10); // the public token limit is 30 a minute
+});
+
+test("only addresses on the public internet can be called", () => {
+  for (const ok of ["ocpi.operator.example", "fd-logistics.example.com", "fcc.example.org", "8.8.8.8", "100.63.0.1", "172.32.0.1", "[2606:4700::1111]"]) assert.ok(isPublicHost(ok), ok);
+  for (const bad of ["localhost", "localhost.", "metadata.google.internal.", "nas.lan", "printer.local", "intranet", "127.0.0.1", "10.0.0.1", "100.64.0.1", "169.254.169.254", "172.16.0.1", "192.168.1.1", "198.18.0.1", "224.0.0.1", "255.255.255.255", "0.0.0.0", "[::]", "[::1]", "[::ffff:7f00:1]", "[::ffff:a9fe:a9fe]", "[64:ff9b::a9fe:a9fe]", "[2002:7f00:1::]", "[2001::1]", "[2001:db8::1]", "[fc00::1]", "[fd12::1]", "[fe80::1]", "[ff02::1]"]) assert.ok(!isPublicHost(bad), bad);
+  // Odd spellings of an address are normalised by URL before the check.
+  assert.ok(!isPublicHost(new URL("https://2130706433/").hostname));
+  assert.ok(!isPublicHost(new URL("https://0x7f.1/").hostname));
+});
+
+test("a body with no declared length is refused as soon as it passes the limit", async () => {
+  let sent = 0;
+  const endless = () => new ReadableStream<Uint8Array>({ pull(c) { sent += 1024; c.enqueue(new Uint8Array(1024).fill(97)); } });
+  const post = (body: BodyInit) => new Request("https://app.example/api/x", { method: "POST", body, duplex: "half" } as RequestInit);
+  await assert.rejects(() => readLimited(post(endless()), 10 * 1024), BodyTooLarge);
+  assert.ok(sent < 64 * 1024, `read ${sent} bytes`);
+  assert.equal(await readLimited(post("é€🚚"), 1024), "é€🚚");
+  assert.equal(await readLimited(new Request("https://app.example/api/x", { method: "POST" }), 1024), "");
+});
+
+test("a malformed address is a 400, not a server error", async () => {
+  const h = await harness();
+  assert.equal((await h.api("GET", "/api/pass/%E0%A4%A")).status, 400);
+  assert.ok((await h.ocpi("GET", "/ocpi/emsp/2.3.0/%E0%A4%A", "x")).status < 500);
+});
+
+test("a stored charger token never follows a change of address", async () => {
+  const h = await harness();
+  const depot = (control: object) => ({ config: { depots: [{ id: "yard", name: "Yard", import_limit_kw: 300, site_load_kw: 50, tariff: { kind: "tou", standard: 0.25, rates: [] }, chargers: [{ id: "b1", name: "Bay 1", max_kw: 150, station_id: "S1" }], control }] } });
+  const put = (control: object, secrets?: object) => h.api<{ has_secret: Record<string, boolean>; config: { depots: { control: { token_hint?: string } }[] } }>("PUT", `/api/fleets/${h.fleetId}/energy`, { ...depot(control), ...(secrets ? { secrets } : {}) });
+  const csms = { kind: "citrineos", base_url: "https://csms.example.com", tenant_id: "1" };
+  assert.equal((await put(csms, { yard: "csms-token-9999" })).data.has_secret.yard, true);
+  assert.equal((await put({ ...csms, tenant_id: "2" })).data.has_secret.yard, true, "other changes keep it");
+  const moved = await put({ ...csms, base_url: "https://evil.example.net", token_hint: "…9999" });
+  assert.equal(moved.data.has_secret.yard, undefined);
+  assert.equal(moved.data.config.depots[0].control.token_hint, undefined);
+  // Nor may a signing secret become a token that's sent in the clear.
+  await put({ kind: "webhook", url: "https://csms.example.com/hook" }, { yard: "signing-secret" });
+  assert.equal((await put(csms)).data.has_secret.yard, undefined);
+  // The app itself isn't a valid target for a fleet's webhooks or chargers.
+  assert.equal((await put({ ...csms, base_url: h.ctx.baseUrl })).status, 400);
+  assert.equal((await h.api("POST", `/api/fleets/${h.fleetId}/webhooks`, { url: `${h.ctx.baseUrl}/api/health` })).status, 400);
+});
+
+test("a truck-data or charger server can't redirect our credentials elsewhere", async () => {
+  const seen: Request[] = [];
+  const ctx = { transport: async (r: Request) => { seen.push(r); return new Response(null, { status: 307, headers: { Location: "https://evil.example.net/" } }); } } as never;
+  const s = { base_url: "https://api.truckmaker.example/rfms", token_url: "https://auth.truckmaker.example/token", auth: "oauth2", username: "id", vins: {} } as never;
+  await assert.rejects(() => fetchRfms(ctx, s, "client-secret"), /307/);
+  assert.deepEqual(seen.map((r) => r.redirect), ["manual"]);
 });
