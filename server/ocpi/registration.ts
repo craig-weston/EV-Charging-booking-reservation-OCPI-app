@@ -4,7 +4,7 @@ import { OCPI_STATUS } from "../../shared/ocpi/types";
 import type { OcpiModule, Partner, StoredObject } from "../../shared/model";
 import { iso, randomToken, upper, uuid } from "../../shared/util";
 import { OCPI_VERSION, ocpiUrls, type Ctx } from "../context";
-import { hint, sha256Hex } from "../security";
+import { hint, isPublicHost, sha256Hex } from "../security";
 import { findEndpoint, ocpiCall, ocpiPullAll } from "./client";
 import { OcpiHttpError } from "./http";
 
@@ -16,9 +16,6 @@ export async function issueToken(): Promise<{ token: string; hash: string; hint:
   const token = randomToken(32);
   return { token, hash: await sha256Hex(token), hint: hint(token)! };
 }
-
-// Loopback, private (RFC 1918), CGNAT, link-local and unique-local ranges, plus internal names.
-const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|169\.254\.\d+\.\d+|0\.\d+\.\d+\.\d+|\[?::1?\]?|\[?f[cd][0-9a-f]{0,2}:.*|\[?fe80:.*|\[?::ffff:.*)$/i;
 
 /**
  * Operator URLs we will call. In production they must be https:// on a public host (OCPI requires
@@ -35,7 +32,7 @@ export function assertPartnerUrl(ctx: Ctx, raw: string): void {
   if (u.origin === new URL(ctx.baseUrl).origin || ctx.mode !== "live") return;
   if (u.protocol !== "https:") throw new OcpiHttpError(200, OCPI_STATUS.INVALID_PARAMS, "Operator URLs must use https (OCPI requires TLS)");
   if (u.username || u.password) throw new OcpiHttpError(200, OCPI_STATUS.INVALID_PARAMS, "Operator URLs must not contain credentials");
-  if (PRIVATE_HOST.test(u.hostname)) throw new OcpiHttpError(200, OCPI_STATUS.INVALID_PARAMS, "Operator URLs must point to a public host");
+  if (!isPublicHost(u.hostname)) throw new OcpiHttpError(200, OCPI_STATUS.INVALID_PARAMS, "Operator URLs must point to a public host");
 }
 
 export function ourCredentials(ctx: Ctx, token: string): Credentials {

@@ -5,7 +5,7 @@ import { notifyChannels } from "./notify";
 import { reportError, shortRef } from "./alerts";
 import { brandFromEnv, legalFromEnv, partyFromEnv, PASSWORD_MIN_LENGTH, TERMS_VERSION, type AuthUser, type Ctx, type Env } from "./context";
 import { dispatch } from "./dispatch";
-import { BODY_LIMITS, BodyTooLarge, LIMITS, RateLimiter, clientIp, jwtClaims, overShared, sharedLimits, withSecurityHeaders, type SharedLimits } from "./security";
+import { BODY_LIMITS, BodyTooLarge, LIMITS, RateLimiter, jwtClaims, overShared, rateKey, sharedLimits, withSecurityHeaders, type SharedLimits } from "./security";
 import { SupabaseStore } from "./store/supabase";
 
 export interface PagesContext {
@@ -113,7 +113,7 @@ const tooMany = (retryAfter: number, ocpi: boolean) =>
  */
 export async function guard(req: Request, rl = limiter, now = Date.now(), shared: SharedLimits = {}): Promise<Response | null> {
   const url = new URL(req.url);
-  const ip = clientIp(req);
+  const ip = rateKey(req);
   const ocpi = url.pathname.startsWith("/ocpi/") || url.pathname.startsWith("/sim/");
   const general = ocpi ? LIMITS.ocpi : LIMITS.api;
   let r = rl.hit(`${ocpi ? "ocpi" : "api"}:${ip}`, general.max, general.windowMs, now);
@@ -161,7 +161,7 @@ export async function guard(req: Request, rl = limiter, now = Date.now(), shared
 export async function noteOutcome(req: Request, res: Response, rl = limiter, now = Date.now(), shared: SharedLimits = {}) {
   const path = new URL(req.url).pathname;
   if (!((path.startsWith("/ocpi/") || path.startsWith("/sim/")) && res.status === 401)) return;
-  const ip = clientIp(req);
+  const ip = rateKey(req);
   rl.hit(`ocpi401:${ip}`, Number.MAX_SAFE_INTEGER, LIMITS.ocpiAuthFail.windowMs, now);
   if (await overShared(shared.ocpiAuthFail, `ocpi401:${ip}`)) rl.hit(`ocpiblock:${ip}`, Number.MAX_SAFE_INTEGER, LIMITS.ocpiAuthFail.windowMs, now);
 }

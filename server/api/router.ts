@@ -14,7 +14,7 @@ import { invitePartner, newRegistrationToken, registerWithPartner, syncPartner, 
 import { probeOperator } from "../ocpi/probe";
 import { deliver } from "../webhooks";
 import { simControl, simPrepareRegistration, simStatus, tick, type SimAction } from "../sim/cpo";
-import { API_KEY_PREFIX, BODY_LIMITS, BodyTooLarge, checkLogo, clientIp, hint, isApiKey, readLimited, sealSecret, sha256Hex } from "../security";
+import { API_KEY_PREFIX, BODY_LIMITS, BodyTooLarge, checkLogo, clientIp, hint, isApiKey, isPublicHost, readLimited, sealSecret, sha256Hex } from "../security";
 import { complianceReport, saveTick } from "./compliance";
 import { sampleDrivers, sampleVehicles } from "./samples";
 import { notifyChannels, notifyDriver } from "../notify";
@@ -28,7 +28,7 @@ import { closeEndedEvents, decide, handleFlexInbound, simulateEvent } from "../f
 import { PROGRAMME_LABEL } from "../../shared/energy/flex";
 import { SMART_MODES, clearSmartCharging, requestSmartCharging } from "../emsp/smart";
 import type { SmartMode } from "../../shared/model";
-import { cleanEnergy, type DepotVisit } from "../../shared/energy/depot";
+import { cleanEnergy, type Depot, type DepotVisit } from "../../shared/energy/depot";
 import { cleanReading, type Telemetry } from "../../shared/energy/telematics";
 import { fleetTelemetry, matchVehicle, pollFleet, recordTelemetry } from "../telematics";
 import { depotChargers, handleChargerHook, resetChargers, simulatorTick } from "../chargers";
@@ -150,7 +150,8 @@ async function clientError(ctx: Ctx, req: Request): Promise<{ ref: string }> {
 
 export async function handleApi(req: Request, ctx: Ctx): Promise<Response> {
   const url = new URL(req.url);
-  const seg = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  let seg: string[];
+  try { seg = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean).map(decodeURIComponent); } catch { return err(400, "That address isn't valid"); }
   try {
     // ---- public
     if (seg[0] === "config" && req.method === "GET") return json(await config(ctx));
@@ -712,7 +713,7 @@ async function webhookRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: st
   if (!id && m === "POST") {
     if (hooks.length >= MAX_WEBHOOKS) throw new ApiError(409, `A fleet can have ${MAX_WEBHOOKS} webhooks. Remove one you no longer use first.`);
     const b = await body<{ url?: string; description?: string; events?: string[] }>(req);
-    const url = checkOperatorUrl((b.url ?? "").toString().trim(), ctx, "The webhook address", "https://tms.example.com/hooks/depotcharge").toString();
+    const url = checkOperatorUrl((b.url ?? "").toString().trim(), ctx, "The webhook address", "https://tms.example.com/hooks/depotcharge", false).toString();
     if (url.length > 500) throw new ApiError(400, "That address is too long");
     const secret = `whsec_${randomToken(32)}`;
     const row: FleetWebhookRow = {
@@ -750,6 +751,12 @@ async function webhookRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: st
 }
 
 // ------------------------------------------------------------------ depot energy
+/** The same kind of connection to the same server, so its stored secret may still be used. */
+function sameDestination(a: Depot["control"] | undefined, b: Depot["control"]): boolean {
+  const origin = (c: Depot["control"]) => { try { return c.kind === "citrineos" ? new URL(c.base_url).origin : c.kind === "webhook" ? new URL(c.url).origin : ""; } catch { return null; } };
+  return !!a && a.kind === b.kind && origin(a) === origin(b);
+}
+
 async function energyRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: string, role: MemberRole): Promise<Response> {
   const row = await energyRow(ctx, fleetId);
   const view = async () => ({
@@ -762,18 +769,25 @@ async function energyRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: str
   const b = await body<{ config?: unknown; secrets?: Record<string, string | null> }>(req);
   const config = cleanEnergy(b.config);
   for (const d of config.depots) {
-    if (d.control.kind === "citrineos") checkOperatorUrl(d.control.base_url, ctx, "The CitrineOS address", "https://csms.example.com");
-    if (d.control.kind === "webhook") checkOperatorUrl(d.control.url, ctx, "The depot system's address", "https://depot.example.com/hooks/charging");
+    if (d.control.kind === "citrineos") checkOperatorUrl(d.control.base_url, ctx, "The CitrineOS address", "https://csms.example.com", false);
+    if (d.control.kind === "webhook") checkOperatorUrl(d.control.url, ctx, "The depot system's address", "https://depot.example.com/hooks/charging", false);
   }
   const secrets: Record<string, string> = {};
-  for (const d of config.depots) if (row.secrets?.[d.id]) secrets[d.id] = row.secrets[d.id];
+  for (const d of config.depots) {
+    if (!row.secrets?.[d.id]) continue;
+    // A stored token only goes to the address it was entered for. Otherwise someone who can change
+    // the settings, but was never given the token, could point it at a server of their own.
+    if (sameDestination(row.config.depots.find((x) => x.id === d.id)?.control, d.control)) secrets[d.id] = row.secrets[d.id];
+    else if (d.control.kind === "citrineos") delete d.control.token_hint;
+    else if (d.control.kind === "webhook") delete d.control.secret_hint;
+  }
   if (row.secrets?.flex && config.flex_provider.kind === "aggregator") { secrets.flex = row.secrets.flex; config.flex_provider.secret_hint = row.config.flex_provider?.secret_hint; }
-  if (config.flex_provider.kind === "aggregator" && config.flex_provider.report_url) checkOperatorUrl(config.flex_provider.report_url, ctx, "The aggregator's report address", "https://aggregator.example/depotcharge/reports");
+  if (config.flex_provider.kind === "aggregator" && config.flex_provider.report_url) checkOperatorUrl(config.flex_provider.report_url, ctx, "The aggregator's report address", "https://aggregator.example/depotcharge/reports", false);
   // Truck data (rFMS): the password or client secret is sealed like the others.
   const tel = config.telematics?.kind === "rfms" ? config.telematics.rfms : undefined;
   if (tel) {
-    checkOperatorUrl(tel.base_url, ctx, "The rFMS address", "https://api.truckmaker.example/rfms");
-    if (tel.token_url) checkOperatorUrl(tel.token_url, ctx, "The token address", "https://auth.truckmaker.example/token");
+    checkOperatorUrl(tel.base_url, ctx, "The rFMS address", "https://api.truckmaker.example/rfms", false);
+    if (tel.token_url) checkOperatorUrl(tel.token_url, ctx, "The token address", "https://auth.truckmaker.example/token", false);
     // The stored password only goes to the addresses it was entered for: a new host needs it again.
     const prev = row.config.telematics?.kind === "rfms" ? row.config.telematics.rfms : undefined;
     const host = (u?: string) => { try { return u ? new URL(u).host : ""; } catch { return ""; } };
@@ -1150,19 +1164,19 @@ async function fleetStatement(ctx: Ctx, fleet: Fleet, month: string): Promise<Fl
   };
 }
 
-/** Operator addresses must be public https URLs (this app's own address is allowed, for the simulator). */
-export function checkOperatorUrl(raw: string, ctx: Pick<Ctx, "baseUrl">, what = "The operator's address", example = "https://ocpi.operator.example/versions"): URL {
+/**
+ * Addresses this app will call must be public https URLs. Its own address is allowed only for an
+ * operator's versions URL (the simulator); a fleet can't point its webhooks back at the app.
+ */
+export function checkOperatorUrl(raw: string, ctx: Pick<Ctx, "baseUrl">, what = "The operator's address", example = "https://ocpi.operator.example/versions", ownAllowed = true): URL {
   let u: URL;
   try { u = new URL(raw); } catch { throw new ApiError(400, `That isn't a web address. It should look like ${example}`); }
   const own = (() => { try { return new URL(ctx.baseUrl).origin === u.origin; } catch { return false; } })();
-  if (own) return u;
+  if (own && ownAllowed) return u;
+  if (own) throw new ApiError(400, `${what} can't be this app's own address`);
   if (u.protocol !== "https:") throw new ApiError(400, `${what} must start with https://`);
   if (u.username || u.password) throw new ApiError(400, `${what} can't contain a user name or password`);
-  const h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  const privateHost = h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || !h.includes(".")
-    || /^(127|10|0)\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)
-    || h === "::1" || /^f[cd]/.test(h) || /^fe80/.test(h);
-  if (privateHost) throw new ApiError(400, `${what} must be on the public internet`);
+  if (!isPublicHost(u.hostname)) throw new ApiError(400, `${what} must be on the public internet`);
   return u;
 }
 

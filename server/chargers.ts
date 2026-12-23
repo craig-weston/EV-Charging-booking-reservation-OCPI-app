@@ -142,10 +142,11 @@ export async function handleChargerHook(ctx: Ctx, fleetId: string, depotId: stri
   return { status: 200, data: { ok: true, recorded: await recordStationMessage(ctx, fleetId, depot, station, body.message) } };
 }
 
+// Redirects are never followed: the token and the signed plan go only to the address in the settings.
 async function call(ctx: Ctx, req: Request): Promise<Response> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-  try { return await ctx.transport(new Request(req, { signal: ctl.signal })); } finally { clearTimeout(timer); }
+  try { return await ctx.transport(new Request(req, { signal: ctl.signal, redirect: "manual" })); } finally { clearTimeout(timer); }
 }
 
 /** Asks CitrineOS to send us each station's status messages, once per station. Best effort: a

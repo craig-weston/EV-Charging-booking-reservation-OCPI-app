@@ -8,7 +8,6 @@ import { passwordProblems } from "../../shared/password";
 import { BrandMark, Field, Icon, Spinner } from "../ui/ui";
 import { ChargeStory } from "../components/art/ChargeStory";
 import { LegalFooter } from "../legal/LegalPage";
-import { CertificationBadges } from "../legal/documents";
 
 /** The sign-in and set-up screens show how a booked truck charges, beside the form. */
 function AuthArt() {
@@ -109,7 +108,6 @@ export function SignIn({ auth, config, inviteToken }: { auth: AuthClient; config
             <Icon name="chevronRight" size="sm" />
           </a>
         )}
-        {config.certifications?.length > 0 && <CertificationBadges list={config.certifications} compact />}
         <p className="xs muted" style={{ textAlign: "center" }}>Looking for a charger? <a href="/map">See every public HGV and rapid site on the map</a></p>
         <p className="xs muted" style={{ textAlign: "center" }}>Thinking of going electric? <a href={href("/switch")}>Compare the cost with diesel</a></p>
         <p className="xs muted" style={{ textAlign: "center" }}>Run charging sites? <a href={href("/operators")}>Connect them for HGV bookings</a></p>

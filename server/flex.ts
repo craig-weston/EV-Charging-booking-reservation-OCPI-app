@@ -82,7 +82,7 @@ async function report(ctx: Ctx, row: FleetEnergyRow, type: string, ev: FlexEvent
     event: { id: ev.id, provider_event_id: ev.provider_event_id, depot_id: ev.depot_id, programme: ev.programme, direction: ev.direction, start_at: ev.start_at, end_at: ev.end_at, status: ev.status, committed_kw: ev.committed_kw, baseline_kw: ev.baseline_kw, delivered_kwh: ev.delivered_kwh, reason: ev.reason },
   });
   try {
-    await ctx.transport(new Request(p.report_url, { method: "POST", headers: { "Content-Type": "application/json", ...(secret ? { "Depotcharge-Signature": await signature(secret, body, ctx.now()) } : {}) }, body }));
+    await ctx.transport(new Request(p.report_url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(8000), headers: { "Content-Type": "application/json", ...(secret ? { "Depotcharge-Signature": await signature(secret, body, ctx.now()) } : {}) }, body }));
   } catch (e) { console.warn("flex report failed", e); }
 }
 

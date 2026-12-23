@@ -932,7 +932,11 @@ function DepotSettings({ energy, depotId, focus, onClose, onSaved }: { energy: E
   const [err, setErr] = useState<string | null>(null);
   const d = cfg.depots.find((x) => x.id === id) ?? cfg.depots[0];
   const set = (patch: Partial<Depot>) => setCfg({ ...cfg, depots: cfg.depots.map((x) => (x.id === d.id ? { ...x, ...patch } : x)) });
-  const hasSecret = energy.has_secret[d.id];
+  // The saved token only goes to the address it was entered for (server/api/router.ts, sameDestination).
+  const saved = energy.config.depots.find((x) => x.id === d.id)?.control;
+  const server = (c?: Depot["control"]) => { try { return c?.kind === "citrineos" ? new URL(c.base_url).origin : c?.kind === "webhook" ? new URL(c.url).origin : ""; } catch { return null; } };
+  const hasSecret = energy.has_secret[d.id] && saved?.kind === d.control.kind && server(saved) === server(d.control);
+  const moved = energy.has_secret[d.id] && !hasSecret;
   const [region, setRegion] = useState<string | null>(null);
   useEffect(() => {
     if (!d.postcode || d.postcode.length < 2) { setRegion(null); return; }
@@ -1030,14 +1034,14 @@ function DepotSettings({ energy, depotId, focus, onClose, onSaved }: { energy: E
                   <Seg<"2.0.1" | "2.1"> label="OCPP version the chargers use" value={d.control.ocpp_version ?? "2.0.1"}
                     onChange={(v) => d.control.kind === "citrineos" && set({ control: { ...d.control, ...(v === "2.1" ? { ocpp_version: "2.1" as const } : { ocpp_version: undefined }) } })}
                     options={[{ value: "2.0.1", label: "2.0.1" }, { value: "2.1", label: "2.1" }]} />
-                  <Field label="API token (optional)" hint={hasSecret ? `Saved (ending ${d.control.token_hint ?? "…"}). Type a new one to replace it.` : "Sent as a Bearer token. Stored encrypted; never shown again."}>{(fid) => <input id={fid} className="input" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />}</Field>
+                  <Field label="API token (optional)" hint={hasSecret ? `Saved (ending ${d.control.token_hint ?? "…"}). Type a new one to replace it.` : moved ? "New address: enter the token again." : "Sent as a Bearer token. Stored encrypted; never shown again."}>{(fid) => <input id={fid} className="input" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />}</Field>
                 </>
               )}
               {d.control.kind === "webhook" && (
                 <>
                   <p className="small muted" style={{ margin: 0 }}>For a depot run by a charge point operator: each charger's OCPP 2.0.1 SetChargingProfile request is posted to their system, signed so they can check it came from you.</p>
                   <Field label="Their address">{(fid) => <input id={fid} className="input" placeholder="https://depot-operator.example/charging-profiles" value={d.control.kind === "webhook" ? d.control.url : ""} onChange={(e) => d.control.kind === "webhook" && set({ control: { ...d.control, url: e.target.value } })} />}</Field>
-                  <Field label="Signing secret" hint={hasSecret ? `Saved (ending ${d.control.secret_hint ?? "…"}). Type a new one to replace it.` : "Agree a secret with the operator. Stored encrypted."}>{(fid) => <input id={fid} className="input" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />}</Field>
+                  <Field label="Signing secret" hint={hasSecret ? `Saved (ending ${d.control.secret_hint ?? "…"}). Type a new one to replace it.` : moved ? "New address: enter the secret again." : "Agree a secret with the operator. Stored encrypted."}>{(fid) => <input id={fid} className="input" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />}</Field>
                 </>
               )}
               {(d.control.kind === "citrineos" || d.control.kind === "webhook") && (

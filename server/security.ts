@@ -162,7 +162,41 @@ export function clientIp(req: Request): string {
   return req.headers.get("CF-Connecting-IP") ?? req.headers.get("X-Forwarded-For")?.split(",")[0].trim() ?? "local";
 }
 
-/** Limits applied before any work is done. Keys are per client IP. */
+/**
+ * What a limit counts as one client. A home or phone connection usually gets a whole IPv6 /64, so
+ * counting full addresses would let one person hop between billions of them: IPv6 counts per /64.
+ */
+export function rateKey(req: Request): string {
+  const ip = clientIp(req).toLowerCase();
+  if (!ip.includes(":")) return ip;
+  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip)?.[1];
+  if (v4) return v4;
+  const [head, tail] = ip.split("::");
+  const a = head ? head.split(":") : [];
+  const b = tail ? tail.split(":") : [];
+  const full = tail === undefined ? a : [...a, ...Array<string>(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b];
+  return `${full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
+/**
+ * True for a host name or address on the public internet. The app calls addresses that fleets and
+ * operators type in, so private, loopback, link-local (cloud metadata) and special ranges are out.
+ */
+export function isPublicHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (h.includes(":")) {
+    // Only ordinary (global unicast) IPv6, 2000::/3, and none of the ranges that wrap or tunnel IPv4.
+    return /^[23][0-9a-f]{3}:/.test(h) && !/^2002:/.test(h) && !/^2001:(0{1,4})?:/.test(h) && !/^2001:0?db8:/.test(h);
+  }
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19)));
+  }
+  return h.includes(".") && !/\.(localhost|local|internal|intranet|lan|home|corp|home\.arpa)$/.test(h);
+}
+
+/** Limits applied before any work is done. Keys are per client (rateKey). */
 export const LIMITS = {
   api: { max: 300, windowMs: 60_000 },
   publicToken: { max: 30, windowMs: 60_000 }, // pass links and invite previews: guessing protection
@@ -180,9 +214,26 @@ export const BODY_LIMITS = { api: 256 * 1024, ocpi: 2 * 1024 * 1024 } as const;
 export async function readLimited(req: Request, max: number): Promise<string> {
   const declared = Number(req.headers.get("Content-Length") ?? "0");
   if (declared > max) throw new BodyTooLarge(max);
-  const text = await req.text();
-  if (enc.encode(text).length > max) throw new BodyTooLarge(max);
-  return text;
+  if (!req.body) return req.text();
+  // The declared length can be missing or wrong: count as it arrives and stop at the limit, rather
+  // than holding the whole body in memory first.
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      throw new BodyTooLarge(max);
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.byteLength; }
+  return new TextDecoder().decode(all);
 }
 
 export class BodyTooLarge extends Error {

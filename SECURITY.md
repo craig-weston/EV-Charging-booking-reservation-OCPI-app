@@ -33,6 +33,7 @@ Only the latest deployment of the `main` branch is supported. Security fixes are
 - Dependencies are pinned (`package-lock.json`, `save-exact`), checked by `npm audit` on every
   change and weekly in CI, and updated by Dependabot.
 - Tests in `tests/security.test.ts` cover the security controls; `tests/sql/rls_check.sql` checks
-  database isolation between fleets.
+  database isolation between fleets, that two-step verification is enforced there too, and that no
+  new table is left open.
 - Policies, the Cyber Essentials readiness pack and data protection records are in
   [`docs/compliance`](docs/compliance/README.md).
