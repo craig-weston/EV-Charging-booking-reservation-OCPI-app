@@ -43,8 +43,11 @@ Book screen, in the booking's details and, for the driver, on the pass.
   automatic time limit, and you can cancel it.
 - **One truck, two places.** If the truck already has a booking at that time, the app warns you and shows
   which one. You can still go ahead, for example to hold a spare while you decide. You'd be liable for
-  both, and an operator may refuse. Bookings back to back are fine, but the app doesn't check there's
-  time to drive between them.
+  both, and an operator may refuse.
+- **Time to get there.** The app also warns you if the truck probably can't drive from its last booking, or
+  to its next one, in time. You can still book. It's an estimate: the straight line plus 20%, at 70 km/h
+  (about 43 mph), and it only speaks up if the truck would be 10 minutes late or more. It doesn't count
+  driver breaks, traffic, or a truck held up at its last stop.
 
 ## Changing the time
 

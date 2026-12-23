@@ -3,7 +3,7 @@ import type { BookingEvent, BookingRow } from "../../shared/model";
 import type { CanceledReason } from "../../shared/ocpi/types";
 import { CANCEL_REASON_LABEL, FLEET_CANCEL_REASONS, START_METHOD_LABEL } from "../../shared/booking/labels";
 import { suggestSlots } from "../../shared/booking/slots";
-import { clashes } from "../../shared/booking/overlap";
+import { clashes, tooTight } from "../../shared/booking/overlap";
 import { ClashNote } from "../components/ClashNote";
 import { canChange, cancelTerms, deadlines } from "../../shared/booking/terms";
 import { summarizeTariffs } from "../../shared/booking/tariffs";
@@ -12,7 +12,7 @@ import { useApp } from "../app/state";
 import { DEFAULT_VAT_RATE, marginAt, priceLine } from "../../shared/billing";
 import { ApiFailure } from "../app/backend";
 import { DEFAULT_TZ, fmtDateTime, fmtDay, fmtDuration, fmtKwh, fmtMoney, fmtRange, fmtRelative, fmtTime, sessionKw } from "../app/format";
-import { chargerStatus, findBookingLocation, findLocation, isFaultStatus, operatorFor, shortSiteName, tariffsFor } from "../app/network";
+import { bookingPlace, chargerStatus, findBookingLocation, findLocation, isFaultStatus, operatorFor, placeOf, shortSiteName, tariffsFor } from "../app/network";
 import { SlotPicker } from "../components/SlotPicker";
 import { Drawer, Icon, Json, Plate, Seg, Spinner, StatusBadge } from "../ui/ui";
 import { PassShare } from "./PassShare";
@@ -73,6 +73,7 @@ export function BookingDrawer({ id, onClose }: { id: string; onClose(): void }) 
 
   const newEnd = newStart ? new Date(newStart.getTime() + newDur * MINUTE) : null;
   const clash = mode === "change" && newStart && newEnd ? clashes(bookings, b.vehicle_id, newStart, newEnd, [b.id])[0] : undefined;
+  const tight = mode === "change" && !clash && newStart && newEnd ? tooTight(bookings, b.vehicle_id, placeOf(loc), newStart, newEnd, bookingPlace(network), [b.id]) : null;
   const faulted = isFaultStatus(chargerStatus(network, b));
   const run = async (label: string, fn: () => Promise<BookingRow | unknown>, done?: string) => {
     setBusy(label);
@@ -125,10 +126,10 @@ export function BookingDrawer({ id, onClose }: { id: string; onClose(): void }) 
                 ))}
               </div>
               <Seg label="Duration" value={String(newDur)} onChange={(v) => setNewDur(Number(v))} options={[30, 45, 60, 90, 120].filter((d) => d >= (terms?.min_booking_duration ?? 0) && d <= (terms?.max_booking_duration ?? 600)).map((d) => ({ value: String(d), label: fmtDuration(d) }))} />
-              <ClashNote clash={clash} />
+              <ClashNote clash={clash} tight={tight} />
               <div className="row gap-8">
                 <button className="btn primary" disabled={!newStart || busy === "change"} onClick={() => newStart && run("change", () => api("POST", `/fleets/${fleetId}/bookings/${b.id}/change`, { start_at: newStart.toISOString(), end_at: new Date(newStart.getTime() + newDur * MINUTE).toISOString(), ...(clash ? { allow_overlap: true } : {}) }), "Change requested. Waiting for the operator")}>
-                  {busy === "change" && <Spinner />}{clash ? "Move anyway to" : "Request"} {newStart ? fmtRange(newStart, new Date(newStart.getTime() + newDur * MINUTE), tz) : "change"}
+                  {busy === "change" && <Spinner />}{clash || tight ? "Move anyway to" : "Request"} {newStart ? fmtRange(newStart, new Date(newStart.getTime() + newDur * MINUTE), tz) : "change"}
                 </button>
                 <button className="btn ghost" onClick={() => setMode("none")}>Keep current time</button>
               </div>

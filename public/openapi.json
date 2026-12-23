@@ -2492,6 +2492,50 @@
               }
             }
           },
+          "tight_drive": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "This truck's booking just before or after that it probably can't drive to or from in time. An estimate, and only a warning: booking isn't refused",
+            "required": [
+              "booking_id",
+              "reference",
+              "other",
+              "km",
+              "drive_minutes",
+              "gap_minutes"
+            ],
+            "properties": {
+              "booking_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reference": {
+                "type": "string"
+              },
+              "other": {
+                "type": "string",
+                "enum": [
+                  "before",
+                  "after"
+                ],
+                "description": "Whether that booking comes before or after this one"
+              },
+              "km": {
+                "type": "integer",
+                "description": "Estimated road distance"
+              },
+              "drive_minutes": {
+                "type": "integer",
+                "description": "Estimated drive, without breaks"
+              },
+              "gap_minutes": {
+                "type": "integer",
+                "description": "Time between the two bookings"
+              }
+            }
+          },
           "book": {
             "$ref": "#/components/schemas/BookRequest"
           }
@@ -2508,6 +2552,7 @@
           "price",
           "rules",
           "already_booked",
+          "tight_drive",
           "book"
         ]
       },

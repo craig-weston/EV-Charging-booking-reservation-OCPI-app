@@ -5,7 +5,7 @@ import { ACCESS_LABEL, START_METHOD_LABEL, VEHICLE_TYPE_LABEL, connectorLabel } 
 import { bookableDays, availableWindows, checkSlot, durationLimits, suggestSlots } from "../../shared/booking/slots";
 import { deadlines } from "../../shared/booking/terms";
 import { estimateCost } from "../../shared/booking/tariffs";
-import { clashes } from "../../shared/booking/overlap";
+import { clashes, tooTight, type TightDrive } from "../../shared/booking/overlap";
 import { ClashNote } from "../components/ClashNote";
 import { averageEnergyPrice, energyPriceAt, hasTimeOfUse } from "../../shared/energy/price";
 import { HALF_HOUR, carbonBand } from "../../shared/energy/carbon";
@@ -15,7 +15,7 @@ import { MINUTE, ceilToStep, localDateKey, localToUtc, startOfLocalDay } from ".
 import { CITIES } from "../map/ukmap";
 import { useApp } from "../app/state";
 import { DEFAULT_TZ, fmtDateTime, fmtDay, fmtDuration, fmtKw, fmtMiles, fmtMoney, fmtRange, fmtTime, initials } from "../app/format";
-import { rankSites, type Site, type SiteOption } from "../app/network";
+import { bookingPlace, rankSites, type Site, type SiteOption } from "../app/network";
 import { href, navigate, useRoute } from "../app/router";
 import { NetworkMap, type MapPin } from "../components/NetworkMap";
 import { useOpenSites } from "../app/opendata";
@@ -172,6 +172,7 @@ export function BookPage() {
 
   // One truck, two places: warn before sending. The server checks too, in case a colleague just booked it.
   const clash = start && end ? clashes(bookings, vehicle?.id, start, end)[0] : undefined;
+  const tight = clash || !start || !end || !site ? null : tooTight(bookings, vehicle?.id, { lat: site.lat, lon: site.lon }, start, end, bookingPlace(network));
   const clashKey = `${vehicle?.id}|${start?.getTime()}|${duration}`;
   const [serverClash, setServerClash] = useState<{ key: string; text: string } | null>(null);
   const clashText = serverClash?.key === clashKey ? serverClash.text : null;
@@ -345,7 +346,7 @@ export function BookPage() {
               start={start} setStart={(d) => { setStart(d); setResultId(null); }} duration={duration} setDuration={setDuration} lim={lim!}
               startOptions={startOptions} pickerDay={pickerDay} now={now} check={check} dl={dl} cost={cost}
               power={power} setPower={setPower} drivers={drivers} driverId={driverId} setDriverId={setDriverId}
-              notes={notes} setNotes={setNotes} submitting={submitting} submit={submit} error={error} result={result} clash={clash} clashText={clashText}
+              notes={notes} setNotes={setNotes} submitting={submitting} submit={submit} error={error} result={result} clash={clash} clashText={clashText} tight={tight}
               desired={desired}
             />
           ) : (
@@ -590,7 +591,7 @@ function SitePanel(props: {
   startOptions: Date[]; pickerDay: Date; now: Date; check: ReturnType<typeof checkSlot> | null; dl: ReturnType<typeof deadlines> | null;
   cost: ReturnType<typeof estimateCost> | null; power: number | null; setPower(n: number): void;
   drivers: { id: string; name: string }[]; driverId: string; setDriverId(s: string): void; notes: string; setNotes(s: string): void;
-  submitting: boolean; submit(): void; error: string | null; result: BookingRow | null; desired: Date; clash: BookingRow | undefined; clashText: string | null;
+  submitting: boolean; submit(): void; error: string | null; result: BookingRow | null; desired: Date; clash: BookingRow | undefined; clashText: string | null; tight: TightDrive<BookingRow> | null;
 }) {
   const { site, option, vehicle, start, duration, now, dl, cost, result } = props;
   const bl: BookingLocation = option.bl;
@@ -783,7 +784,7 @@ function SitePanel(props: {
             {t?.booking_terms && <><dt>Terms</dt><dd><a href={t.booking_terms} target="_blank" rel="noreferrer">Operator booking terms</a></dd></>}
           </dl>
         )}
-        <ClashNote clash={props.clash} server={props.clashText} />
+        <ClashNote clash={props.clash} server={props.clashText} tight={props.tight} />
         {props.error && <div className="error-text" role="alert">{props.error}</div>}
       </div>
       <div className="summary-bar">
@@ -796,7 +797,7 @@ function SitePanel(props: {
           ) : <span className="muted small">Choose a time</span>}
         </div>
         <button className="btn primary lg" disabled={!props.check?.ok || props.submitting || !option.assessment.ok} onClick={props.submit}>
-          {props.submitting ? <Spinner label="Sending" /> : null}{props.clash || props.clashText ? "Book anyway" : "Request booking"}
+          {props.submitting ? <Spinner label="Sending" /> : null}{props.clash || props.clashText || props.tight ? "Book anyway" : "Request booking"}
         </button>
       </div>
     </section>

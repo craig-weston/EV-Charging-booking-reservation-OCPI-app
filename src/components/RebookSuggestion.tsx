@@ -1,7 +1,8 @@
 // "Nearest free bay" offer under a cancelled, declined or no-show booking: one tap to rebook.
 import { useMemo, useState } from "react";
 import type { BookingRow } from "../../shared/model";
-import { clashes } from "../../shared/booking/overlap";
+import { clashes, tooTight } from "../../shared/booking/overlap";
+import { bookingPlace } from "../app/network";
 import { useApp } from "../app/state";
 import { ApiFailure } from "../app/backend";
 import { navigate } from "../app/router";
@@ -14,9 +15,10 @@ export function RebookSuggestion({ booking, onBooked, compact }: { booking: Book
   const vehicle = vehicles.find((v) => v.id === booking.vehicle_id) ?? null;
   // Rank once per booking and network change, not on every clock tick.
   const minute = Math.floor(now.getTime() / 60_000);
-  // One tap books, so never offer a time this truck is already booked for.
+  // One tap books, so never offer a time this truck is already booked for, or can't drive to.
   const options = useMemo(() => rebookOptions(network, booking, vehicle, new Date(minute * 60_000), 6)
-    .filter((r) => !clashes(bookings, booking.vehicle_id, r.slot.start, r.slot.end, [booking.id]).length).slice(0, 3), [network, booking, bookings, vehicle, minute]);
+    .filter((r) => !clashes(bookings, booking.vehicle_id, r.slot.start, r.slot.end, [booking.id]).length
+      && !tooTight(bookings, booking.vehicle_id, { lat: r.site.lat, lon: r.site.lon }, r.slot.start, r.slot.end, bookingPlace(network), [booking.id])).slice(0, 3), [network, booking, bookings, vehicle, minute]);
   const [busy, setBusy] = useState<number | null>(null);
   const [more, setMore] = useState(false);
   const durationMin = Math.round((new Date(booking.end_at).getTime() - new Date(booking.start_at).getTime()) / 60_000);

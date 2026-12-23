@@ -6,6 +6,7 @@
 // goods: server/routing.ts); otherwise from the straight line × a road factor, and the plan says so.
 // Speed and consumption are averages the planner can change, and stops line up with the driver's
 // 45-minute break after at most 4 h 30 of driving (GB/EU drivers' hours).
+import { LORRY_KMH, ROAD_FACTOR } from "../../shared/booking/overlap";
 import type { NetworkSnapshot, Vehicle } from "../../shared/model";
 import type { BookingLocation, Location, VehicleType } from "../../shared/ocpi/types";
 import { assess, type Assessment } from "../../shared/booking/compat";
@@ -141,8 +142,8 @@ export function planTrip(i: TripInput): TripPlan {
   const kwhPerKm = i.kwhPerKm ?? DEFAULT_KWH_PER_KM[i.vehicle.vehicle_type] ?? 1.2;
   const route = i.route && i.route.km > 0 && i.route.minutes > 0 ? i.route : null;
   // The route's own driving time sets the average speed, unless the planner gives one.
-  const speedKmh = i.speedKmh ?? (route ? Math.round(Math.min(90, Math.max(40, route.km / (route.minutes / 60)))) : 70);
-  const roadFactor = i.roadFactor ?? 1.2;
+  const speedKmh = i.speedKmh ?? (route ? Math.round(Math.min(90, Math.max(40, route.km / (route.minutes / 60)))) : LORRY_KMH);
+  const roadFactor = i.roadFactor ?? ROAD_FACTOR;
   const chargeTo = i.chargeTo ?? 0.8;
   const arriveSoc = i.arriveSoc ?? 0.15;
   const totalKm = route ? route.km : haversineKm(i.from.lat, i.from.lon, i.to.lat, i.to.lon) * roadFactor;

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { BookingRow, Vehicle } from "../shared/model";
-import { clashes } from "../shared/booking/overlap";
+import { clashes, tooTight } from "../shared/booking/overlap";
 import { harness } from "./helpers";
 
 const row = (id: string, from: string, to: string, status = "RESERVED", x: object = {}) =>
@@ -57,4 +57,43 @@ test("API: a second booking at the same time is refused until it's confirmed; so
   assert.equal((await h.api("POST", C, { start_at: new Date(Date.parse(later.start_at) + 15 * 60_000).toISOString(), end_at: new Date(Date.parse(later.end_at) + 15 * 60_000).toISOString() })).status, 200);
   await h.ctx.flush();
   assert.equal((await h.api("POST", C, { ...move, allow_overlap: true })).status, 200);
+});
+
+const BRISTOL = { lat: 51.51012, lon: -2.69298 }, CARLISLE = { lat: 54.92603, lon: -2.94798 }, NEAR_BRISTOL = { lat: 51.53, lon: -2.67 };
+
+test("drive time: warns when the truck can't get from its last booking, or on to its next", () => {
+  const all = [row("bristol", "14:45", "15:30"), row("x", "14:45", "15:30", "CANCELED")];
+  const where = (b: BookingRow) => (b.id === "nowhere" ? null : BRISTOL);
+  const t = tooTight(all, "t1", CARLISLE, at("15:45"), at("16:30"), where)!;
+  assert.deepEqual([t.booking.id, t.other, t.gap_minutes], ["bristol", "before", 15]);
+  assert.ok(t.km > 430 && t.km < 480 && t.drive_minutes > 360 && t.drive_minutes < 420, `${t.km} km, ${t.drive_minutes} min`);
+  const before = tooTight(all, "t1", CARLISLE, at("12:00"), at("12:45"), where)!;
+  assert.deepEqual([before.other, before.gap_minutes], ["after", 120]);
+  assert.equal(tooTight(all, "t1", CARLISLE, at("23:00"), at("23:45"), where), null, "enough time");
+  assert.equal(tooTight(all, "t1", BRISTOL, at("15:30"), at("16:15"), where), null, "the same site, back to back");
+  assert.equal(tooTight(all, "t1", NEAR_BRISTOL, at("15:30"), at("16:15"), where), null, "a few minutes isn't worth a warning");
+  assert.equal(tooTight(all, "t1", CARLISLE, at("15:00"), at("15:20"), where), null, "an overlap has its own warning");
+  assert.equal(tooTight(all, "t2", CARLISLE, at("15:45"), at("16:30"), where), null);
+  assert.equal(tooTight(all, "t1", CARLISLE, at("15:45"), at("16:30"), where, ["bristol"]), null, "moving that booking");
+  assert.equal(tooTight([row("nowhere", "14:45", "15:30")], "t1", CARLISLE, at("15:45"), at("16:30"), where), null, "no position, no guess");
+  // Both sides impossible: the worse one is shown. Only the nearest booking each side counts.
+  const both = [row("old", "08:00", "08:45"), row("early", "13:00", "13:45"), row("late", "16:00", "16:45")];
+  assert.equal(tooTight(both, "t1", CARLISLE, at("14:00"), at("14:30"), () => BRISTOL)!.booking.id, "early");
+});
+
+test("API: a search flags bays the truck can't drive to in time, and booking one isn't refused", async () => {
+  const h = await harness();
+  await h.api("POST", "/api/admin/simulator/connect");
+  type Opt = { site: { name: string }; tight_drive: { other: string; gap_minutes: number; drive_minutes: number; booking_id: string } | null; already_booked: object | null; book: Record<string, unknown> };
+  const find = async (when: string) => (await h.api<{ options: Opt[] }>("GET", `/api/fleets/${h.fleetId}/slots?plate=KX25HGV&at=${when}&flex_minutes=0&limit=50`)).data.options;
+  const avon = (await find("2026-10-21T13:00:00Z")).find((o) => o.site.name.includes("Avonmouth"))!;
+  assert.equal(avon.tight_drive, null);
+  const first = await h.api<BookingRow>("POST", `/api/fleets/${h.fleetId}/bookings`, avon.book);
+  await h.ctx.flush();
+  const next = await find("2026-10-21T14:00:00Z");
+  const far = next.find((o) => o.site.name.includes("Eurocentral"))!, same = next.find((o) => o.site.name.includes("Avonmouth"))!;
+  assert.deepEqual([far.tight_drive?.booking_id, far.tight_drive?.other, far.tight_drive?.gap_minutes, far.already_booked], [first.data.id, "before", 15, null]);
+  assert.equal(same.tight_drive, null);
+  assert.equal((await find("2026-10-22T14:00:00Z")).find((o) => o.site.name.includes("Eurocentral"))!.tight_drive, null, "fine the next day");
+  assert.equal((await h.api("POST", `/api/fleets/${h.fleetId}/bookings`, far.book)).status, 201);
 });
