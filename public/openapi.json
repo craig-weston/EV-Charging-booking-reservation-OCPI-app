@@ -1,0 +1,2916 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Depotcharge fleet API",
+    "version": "1.0.0",
+    "description": "Book HGV charging bays and plan depot charging from a fleet management system, TMS or telematics platform. Start with docs/integrate.md, or run `npm run sandbox` to try every call on your own machine.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "externalDocs": {
+    "description": "Integration guide",
+    "url": "https://github.com/craig-weston/EV-Charging-booking-reservation-OCPI-app/blob/main/docs/integrate.md"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8787/api",
+      "description": "Sandbox on your machine (npm run sandbox)"
+    },
+    {
+      "url": "https://depotcharge.craigweston.co.uk/api",
+      "description": "The hosted app"
+    },
+    {
+      "url": "https://{host}/api",
+      "description": "Your own deployment",
+      "variables": {
+        "host": {
+          "default": "book.example.com"
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "apiKey": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Start here"
+    },
+    {
+      "name": "Booking"
+    },
+    {
+      "name": "Your depot"
+    },
+    {
+      "name": "Trucks and drivers"
+    },
+    {
+      "name": "Raw OCPI data"
+    }
+  ],
+  "paths": {
+    "/key": {
+      "get": {
+        "operationId": "getKey",
+        "tags": [
+          "Start here"
+        ],
+        "summary": "Check the key, and see which fleet it's for",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Key"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/slots": {
+      "get": {
+        "operationId": "findSlots",
+        "tags": [
+          "Booking"
+        ],
+        "summary": "Find bays a truck can book",
+        "description": "Only bays the truck fits (connector, height, length, weight, dangerous goods) that are free around the time you give. With a place, nearest first; otherwise closest to the time. Each option's `book` is the complete body for booking it.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "plate",
+            "in": "query",
+            "required": false,
+            "description": "The truck's number plate. Or send `vehicle_id`",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vehicle_id",
+            "in": "query",
+            "required": false,
+            "description": "The truck's id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "required": false,
+            "description": "When you'd like to start. Now, if left out",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "minutes",
+            "in": "query",
+            "required": false,
+            "description": "How long. Rounded up to what the site sells",
+            "schema": {
+              "type": "number",
+              "minimum": 5,
+              "maximum": 1440,
+              "default": 45
+            }
+          },
+          {
+            "name": "flex_minutes",
+            "in": "query",
+            "required": false,
+            "description": "How far the start may move, either way",
+            "schema": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1440,
+              "default": 120
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "description": "Search around here. Needs `lon` too",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": false,
+            "description": "Search around here",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "radius_km",
+            "in": "query",
+            "required": false,
+            "description": "Straight-line distance, with `lat` and `lon`",
+            "schema": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 50
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Most options to return",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "vehicle": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "plate": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "plate"
+                          ]
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/BayOption"
+                          }
+                        }
+                      },
+                      "required": [
+                        "vehicle",
+                        "options"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/bookings": {
+      "get": {
+        "operationId": "listBookings",
+        "tags": [
+          "Booking"
+        ],
+        "summary": "List bookings and recent events",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Bookings ending at or after this",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Bookings starting before this",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "bookings": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Booking"
+                          }
+                        },
+                        "events": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/BookingEvent"
+                          }
+                        },
+                        "server_time": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "bookings",
+                        "events",
+                        "server_time"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createBooking",
+        "tags": [
+          "Booking"
+        ],
+        "summary": "Book a bay",
+        "description": "Safe to send again if you didn't get an answer: the same truck, bay and time returns the booking you already have. Wait for the first answer before retrying.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookRequest"
+              },
+              "example": {
+                "plate": "PN74 EVH",
+                "cpo_country_code": "GB",
+                "cpo_party_id": "VHL",
+                "booking_location_id": "VHL-LUT-CCS",
+                "start_at": "2026-10-28T13:00:00Z",
+                "end_at": "2026-10-28T13:45:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "You already have this booking (the same truck, bay and time). Nothing new was made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Booking"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Sent to the operator. Usually `PENDING` or `RESERVED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Booking"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/DoesNotFit"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/bookings/{booking_id}": {
+      "get": {
+        "operationId": "getBooking",
+        "tags": [
+          "Booking"
+        ],
+        "summary": "One booking, with live charging and the charge record",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "description": "The booking's `id`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Booking"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateBooking",
+        "tags": [
+          "Booking"
+        ],
+        "summary": "Set the driver or notes",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "description": "The booking's `id`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "driver_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Booking"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/bookings/{booking_id}/change": {
+      "post": {
+        "operationId": "changeBooking",
+        "tags": [
+          "Booking"
+        ],
+        "summary": "Ask for a different time",
+        "description": "The booking keeps its old time, with `pending_action` set, until the operator accepts.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "description": "The booking's `id`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "start_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "end_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "power_required_kw": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "start_at",
+                  "end_at"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Booking"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/bookings/{booking_id}/cancel": {
+      "post": {
+        "operationId": "cancelBooking",
+        "tags": [
+          "Booking"
+        ],
+        "summary": "Cancel",
+        "description": "The operator's cancellation terms apply.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "description": "The booking's `id`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "TRAFFIC",
+                      "BROKEN_VEHICLE",
+                      "NO_CANCELED"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Booking"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/vehicles": {
+      "get": {
+        "operationId": "listVehicles",
+        "tags": [
+          "Trucks and drivers"
+        ],
+        "summary": "List trucks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Vehicle"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createVehicle",
+        "tags": [
+          "Trucks and drivers"
+        ],
+        "summary": "Add a truck",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VehicleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Vehicle"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/vehicles/{vehicle_id}": {
+      "put": {
+        "operationId": "updateVehicle",
+        "tags": [
+          "Trucks and drivers"
+        ],
+        "summary": "Update a truck",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "vehicle_id",
+            "in": "path",
+            "required": true,
+            "description": "The truck's `id`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "plate": {
+                    "type": "string"
+                  },
+                  "make_model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "vehicle_type": {
+                    "type": "string",
+                    "enum": [
+                      "TRUCK_WITH_TRAILER",
+                      "SEMI_TRACTOR",
+                      "RIGID",
+                      "VAN",
+                      "BUS"
+                    ]
+                  },
+                  "gross_weight_kg": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "height_cm": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "length_cm": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "width_cm": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "connector_types": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "max_charge_kw": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "battery_kwh": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "start_method": {
+                    "type": "string",
+                    "enum": [
+                      "PLUG_AND_CHARGE",
+                      "AUTOCHARGE"
+                    ]
+                  },
+                  "token_uid": {
+                    "type": "string"
+                  },
+                  "dangerous_goods": {
+                    "type": "boolean"
+                  },
+                  "needs_reefer_outlet": {
+                    "type": "boolean"
+                  },
+                  "active": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [],
+                "description": "When updating, leave out anything that stays the same."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Vehicle"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteVehicle",
+        "tags": [
+          "Trucks and drivers"
+        ],
+        "summary": "Remove a truck",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "vehicle_id",
+            "in": "path",
+            "required": true,
+            "description": "The truck's `id`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "ok"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/drivers": {
+      "get": {
+        "operationId": "listDrivers",
+        "tags": [
+          "Trucks and drivers"
+        ],
+        "summary": "List drivers",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Driver"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createDriver",
+        "tags": [
+          "Trucks and drivers"
+        ],
+        "summary": "Add a driver",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriverInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Driver"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/drivers/{driver_id}": {
+      "put": {
+        "operationId": "updateDriver",
+        "tags": [
+          "Trucks and drivers"
+        ],
+        "summary": "Update a driver",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "driver_id",
+            "in": "path",
+            "required": true,
+            "description": "The driver's `id`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriverInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Driver"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDriver",
+        "tags": [
+          "Trucks and drivers"
+        ],
+        "summary": "Remove a driver",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "driver_id",
+            "in": "path",
+            "required": true,
+            "description": "The driver's `id`",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "ok"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/depot-visits": {
+      "get": {
+        "operationId": "listVisits",
+        "tags": [
+          "Your depot"
+        ],
+        "summary": "List stays at your depots",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Stays ending after this. The last 24 hours onwards, if left out",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Visit"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/depot-visits/{visit_id}": {
+      "put": {
+        "operationId": "putVisit",
+        "tags": [
+          "Your depot"
+        ],
+        "summary": "Send a truck's stay, or update it",
+        "description": "Use your own UUID for the trip and send it again whenever anything changes. It never adds the same trip twice.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "visit_id",
+            "in": "path",
+            "required": true,
+            "description": "A UUID you choose",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisitInput"
+              },
+              "example": {
+                "depot_id": "yard",
+                "plate": "KX25 HGV",
+                "charger_id": null,
+                "arrive_at": "2026-10-29T17:30:00Z",
+                "depart_at": "2026-10-30T05:15:00Z",
+                "soc_start": 25,
+                "soc_target": 90
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Visit"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Visit"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteVisit",
+        "tags": [
+          "Your depot"
+        ],
+        "summary": "Remove a stay",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "visit_id",
+            "in": "path",
+            "required": true,
+            "description": "The stay's UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "ok"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/depots/{depot_id}/plan": {
+      "get": {
+        "operationId": "getPlan",
+        "tags": [
+          "Your depot"
+        ],
+        "summary": "The charging plan for a depot",
+        "description": "Half-hourly power for each truck and charger, with the cost and anything that won't be ready. See docs/depot-charging.md.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          },
+          {
+            "name": "depot_id",
+            "in": "path",
+            "required": true,
+            "description": "The depot's id, from its settings",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/fleets/{fleet_id}/telemetry": {
+      "get": {
+        "operationId": "getTelemetry",
+        "tags": [
+          "Your depot"
+        ],
+        "summary": "Latest battery reading for each truck",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "description": "Readings by vehicle id"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "sendTelemetry",
+        "tags": [
+          "Your depot"
+        ],
+        "summary": "Send battery readings",
+        "description": "Up to 500 at a time. An older reading never replaces a newer one.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/fleetId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "readings": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Reading"
+                    },
+                    "maxItems": 500
+                  }
+                },
+                "required": [
+                  "readings"
+                ]
+              },
+              "example": {
+                "readings": [
+                  {
+                    "plate": "PN74 EVA",
+                    "soc_pct": 47.5,
+                    "range_km": 182,
+                    "charging": "idle"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "accepted": {
+                          "type": "integer"
+                        },
+                        "rejected": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "index": {
+                                "type": "integer"
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "index",
+                              "reason"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "accepted",
+                        "rejected"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/network": {
+      "get": {
+        "operationId": "getNetwork",
+        "tags": [
+          "Raw OCPI data"
+        ],
+        "summary": "Every connected operator's sites, calendars and prices",
+        "description": "In OCPI 2.3.0 format, for systems that want to do their own matching. Most only need `slots`.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "operators": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "locations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "booking_locations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "tariffs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "generated_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "operators",
+                        "locations",
+                        "booking_locations",
+                        "tariffs",
+                        "generated_at"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "bookingChanged": {
+      "post": {
+        "summary": "A booking changed",
+        "description": "Sent to the address the fleet owner adds in Settings → Webhooks. Signed: see docs/webhooks.md.",
+        "parameters": [
+          {
+            "name": "Depotcharge-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "t=<unix seconds>,v1=<HMAC-SHA256 of \"{t}.{raw body}\", hex>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Received. Answer within 8 seconds"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A fleet API key (fck_…), from Settings → API keys. `X-API-Key: fck_…` works too."
+      }
+    },
+    "parameters": {
+      "fleetId": {
+        "name": "fleet_id",
+        "in": "path",
+        "required": true,
+        "description": "From `GET /key`",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Something in the request is missing or wrong",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The key is missing, unknown, revoked or expired",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The key is read-only, or this isn't something keys can do",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Not found, or it belongs to another fleet",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Not possible now, for example the slot has gone (SLOT_UNAVAILABLE)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "DoesNotFit": {
+        "description": "The truck doesn't fit this bay. The message says why",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooMany": {
+        "description": "Too many requests. Wait for the seconds in Retry-After",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Key": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "book",
+              "read"
+            ],
+            "description": "`book` keys can also write"
+          },
+          "fleet": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
+          "access",
+          "fleet",
+          "server_time"
+        ]
+      },
+      "Vehicle": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fleet_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plate": {
+            "type": "string"
+          },
+          "make_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vehicle_type": {
+            "type": "string",
+            "enum": [
+              "TRUCK_WITH_TRAILER",
+              "SEMI_TRACTOR",
+              "RIGID",
+              "VAN",
+              "BUS"
+            ]
+          },
+          "gross_weight_kg": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "height_cm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "length_cm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "width_cm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "connector_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "OCPI connector type, e.g. IEC_62196_T2_COMBO (CCS2) or MCS"
+            }
+          },
+          "max_charge_kw": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "battery_kwh": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "start_method": {
+            "type": "string",
+            "enum": [
+              "PLUG_AND_CHARGE",
+              "AUTOCHARGE"
+            ]
+          },
+          "token_uid": {
+            "type": "string",
+            "description": "Plug & Charge contract id (EMAID) or Autocharge vehicle id"
+          },
+          "contract_id": {
+            "type": "string"
+          },
+          "dangerous_goods": {
+            "type": "boolean"
+          },
+          "needs_reefer_outlet": {
+            "type": "boolean"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "fleet_id",
+          "name",
+          "plate",
+          "make_model",
+          "vehicle_type",
+          "gross_weight_kg",
+          "height_cm",
+          "length_cm",
+          "width_cm",
+          "connector_types",
+          "max_charge_kw",
+          "battery_kwh",
+          "start_method",
+          "token_uid",
+          "contract_id",
+          "dangerous_goods",
+          "needs_reefer_outlet",
+          "active",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "VehicleInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "plate": {
+            "type": "string"
+          },
+          "make_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vehicle_type": {
+            "type": "string",
+            "enum": [
+              "TRUCK_WITH_TRAILER",
+              "SEMI_TRACTOR",
+              "RIGID",
+              "VAN",
+              "BUS"
+            ]
+          },
+          "gross_weight_kg": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "height_cm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "length_cm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "width_cm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "connector_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_charge_kw": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "battery_kwh": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "start_method": {
+            "type": "string",
+            "enum": [
+              "PLUG_AND_CHARGE",
+              "AUTOCHARGE"
+            ]
+          },
+          "token_uid": {
+            "type": "string"
+          },
+          "dangerous_goods": {
+            "type": "boolean"
+          },
+          "needs_reefer_outlet": {
+            "type": "boolean"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "plate",
+          "token_uid"
+        ],
+        "description": "When updating, leave out anything that stays the same."
+      },
+      "Driver": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fleet_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "fleet_id",
+          "name",
+          "phone",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "DriverInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Used for the driver's pass by text or WhatsApp, if the fleet has messages on"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "BookRequest": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plate": {
+            "type": "string",
+            "description": "Instead of `vehicle_id`. Spaces and case don't matter"
+          },
+          "cpo_country_code": {
+            "type": "string"
+          },
+          "cpo_party_id": {
+            "type": "string"
+          },
+          "booking_location_id": {
+            "type": "string"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "power_required_kw": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "driver_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cpo_country_code",
+          "cpo_party_id",
+          "booking_location_id",
+          "start_at",
+          "end_at"
+        ],
+        "description": "Give the truck as `vehicle_id` or `plate`."
+      },
+      "BayOption": {
+        "type": "object",
+        "properties": {
+          "site": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string"
+              },
+              "city": {
+                "type": "string"
+              },
+              "postal_code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lat": {
+                "type": "number"
+              },
+              "lon": {
+                "type": "number"
+              },
+              "operator": {
+                "type": "string"
+              },
+              "distance_km": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Straight line from the place you gave"
+              }
+            },
+            "required": [
+              "name",
+              "address",
+              "city",
+              "postal_code",
+              "lat",
+              "lon",
+              "operator",
+              "distance_km"
+            ]
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "shift_minutes": {
+            "type": "integer",
+            "description": "Minutes from the time you asked for. Negative is earlier"
+          },
+          "connector": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "power_kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "What this truck can draw here"
+          },
+          "hands_free": {
+            "type": "boolean",
+            "description": "The number plate opens the gate and charging starts by itself"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the driver should know"
+          },
+          "price": {
+            "description": "The operator's published prices, before any platform margin. Null when not given.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "per_kwh": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "booking_fee": {
+                "type": "number"
+              },
+              "estimated_kwh": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "estimated_total": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "tax_included": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "currency",
+              "per_kwh",
+              "booking_fee",
+              "estimated_kwh",
+              "estimated_total",
+              "tax_included"
+            ]
+          },
+          "book": {
+            "$ref": "#/components/schemas/BookRequest"
+          }
+        },
+        "required": [
+          "site",
+          "start_at",
+          "end_at",
+          "shift_minutes",
+          "connector",
+          "power_kw",
+          "hands_free",
+          "notes",
+          "price",
+          "book"
+        ]
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "kwh": {
+            "type": "number"
+          },
+          "start_date_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_date_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "total_cost": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "soc": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Battery level now, %"
+          },
+          "power_kw": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "last_updated": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "kwh",
+          "start_date_time",
+          "currency",
+          "last_updated"
+        ]
+      },
+      "ChargeRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "total_energy": {
+            "type": "number",
+            "description": "kWh"
+          },
+          "total_time": {
+            "type": "number",
+            "description": "Hours"
+          },
+          "total_cost": {
+            "type": "number"
+          },
+          "total_cost_incl_tax": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "start_date_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_date_time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "total_energy",
+          "total_time",
+          "total_cost",
+          "currency",
+          "start_date_time",
+          "end_date_time"
+        ]
+      },
+      "Booking": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fleet_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vehicle_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "driver_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "authorization_reference": {
+            "type": "string",
+            "description": "The booking reference people see"
+          },
+          "reservation_status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RESERVED",
+              "REJECTED",
+              "FAILED",
+              "CANCELED",
+              "NO_SHOW",
+              "FULFILLED",
+              "UNKNOWN"
+            ]
+          },
+          "pending_action": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A change or cancellation the operator hasn't answered yet"
+          },
+          "cpo_country_code": {
+            "type": "string"
+          },
+          "cpo_party_id": {
+            "type": "string"
+          },
+          "location_id": {
+            "type": "string"
+          },
+          "booking_location_id": {
+            "type": "string"
+          },
+          "evse_uid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The charger, once assigned"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "plate": {
+            "type": "string"
+          },
+          "power_required_kw": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Session"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cdr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChargeRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pass_token": {
+            "type": "string",
+            "description": "The driver's pass is at https://your-deployment/#/pass/{pass_token}. Treat it as a secret link"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_by_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The API key that made it, if one did"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "fleet_id",
+          "vehicle_id",
+          "driver_id",
+          "authorization_reference",
+          "reservation_status",
+          "pending_action",
+          "cpo_country_code",
+          "cpo_party_id",
+          "location_id",
+          "booking_location_id",
+          "evse_uid",
+          "start_at",
+          "end_at",
+          "plate",
+          "power_required_kw",
+          "session",
+          "cdr",
+          "pass_token",
+          "notes",
+          "created_at",
+          "updated_at"
+        ],
+        "description": "Other fields carry the raw OCPI messages."
+      },
+      "BookingEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "booking_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fleet_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "booking_id",
+          "at",
+          "kind",
+          "message"
+        ]
+      },
+      "VisitInput": {
+        "type": "object",
+        "properties": {
+          "depot_id": {
+            "type": "string"
+          },
+          "vehicle_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plate": {
+            "type": "string",
+            "description": "Instead of `vehicle_id`"
+          },
+          "charger_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Leave empty if the bay isn't known yet"
+          },
+          "arrive_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "depart_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "soc_start": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Battery on arrival, %"
+          },
+          "soc_target": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Battery needed to leave, %"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "plugged_in",
+              "done",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "depot_id",
+          "arrive_at",
+          "depart_at",
+          "soc_start",
+          "soc_target"
+        ]
+      },
+      "Visit": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fleet_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "depot_id": {
+            "type": "string"
+          },
+          "vehicle_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "charger_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "arrive_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "depart_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "soc_start": {
+            "type": "number"
+          },
+          "soc_target": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "fleet_id",
+          "depot_id",
+          "vehicle_id",
+          "charger_id",
+          "arrive_at",
+          "depart_at",
+          "soc_start",
+          "soc_target",
+          "status",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "Reading": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plate": {
+            "type": "string"
+          },
+          "vin": {
+            "type": "string"
+          },
+          "soc_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "range_km": {
+            "type": "number"
+          },
+          "charging": {
+            "type": "string",
+            "enum": [
+              "charging",
+              "connected",
+              "idle",
+              "error"
+            ]
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the truck measured it. Leave out for now"
+          }
+        },
+        "required": [
+          "soc_pct"
+        ],
+        "description": "Name the truck by `vehicle_id`, `plate` or `vin`."
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string",
+                "description": "Safe to show to a person"
+              },
+              "code": {
+                "type": "string",
+                "description": "For your code to act on. Not on every error"
+              }
+            },
+            "required": [
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "WebhookEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The same as Depotcharge-Delivery. Use it to ignore repeats"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "booking.requested",
+              "booking.confirmed",
+              "booking.changed",
+              "booking.declined",
+              "booking.cancelled",
+              "booking.no_show",
+              "charging.started",
+              "charging.completed",
+              "charge_record.received",
+              "webhook.test"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fleet_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "fleet_id",
+          "data"
+        ]
+      }
+    }
+  }
+}

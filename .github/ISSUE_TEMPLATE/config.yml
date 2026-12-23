@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Read the integration guide
+    url: https://github.com/craig-weston/EV-Charging-booking-reservation-OCPI-app/blob/main/docs/integrate.md
+    about: Book a bay from your own system in ten minutes, on your own machine.
+  - name: Try the demo
+    url: https://depotcharge.craigweston.co.uk/#/demo
+    about: Sample trucks and simulated operators in your browser. No sign-up.

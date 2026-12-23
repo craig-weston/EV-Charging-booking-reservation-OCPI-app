@@ -27,6 +27,7 @@
     "pages:dev": "npx wrangler@4 pages dev dist --compatibility-date=2026-10-01",
     "audit": "npm audit --audit-level=high",
     "emails": "node scripts/emails.mjs",
+    "sandbox": "node --import tsx scripts/sandbox.ts",
     "ocpi:probe": "node --import tsx scripts/ocpi-probe.ts"
   },
   "dependencies": {

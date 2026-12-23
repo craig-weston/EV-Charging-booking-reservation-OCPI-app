@@ -8,6 +8,8 @@ import { fmtRelative } from "../app/format";
 import { Field, Icon, Modal, Seg, Spinner, copyText } from "../ui/ui";
 import { MoreRow } from "../components/More";
 
+export const INTEGRATION_GUIDE = "https://github.com/craig-weston/EV-Charging-booking-reservation-OCPI-app/blob/main/docs/integrate.md";
+
 type KeyRole = ApiKey["role"];
 const ROLE_HINT: Record<KeyRole, string> = {
   planner: "Reads the network, trucks and bookings, and books, changes and cancels slots.",
@@ -138,7 +140,7 @@ function CreateKeyDialog({ onClose, onCreated }: { onClose(): void; onCreated():
             <input className="input" readOnly value={created.key} onFocus={(e) => e.currentTarget.select()} aria-label="API key" style={{ fontFamily: "var(--mono)", fontSize: 12 }} />
             <button className="btn" onClick={() => void copyText(created.key).then((ok) => toast(ok ? "API key copied" : "Couldn't copy the key", ok ? "info" : "bad"))}><Icon name="copy" size="sm" />Copy</button>
           </div>
-          <p className="xs muted">Send it in an <code>Authorization: Bearer …</code> header. The API guide in the project's docs (docs/api.md) shows how to find a bay and book it.</p>
+          <p className="xs muted">Send it in an <code>Authorization: Bearer …</code> header. Your fleet id is <code>{fleetId}</code>. The <a href={INTEGRATION_GUIDE} target="_blank" rel="noreferrer">integration guide</a> shows how to find a bay and book it.</p>
         </div>
       ) : (
         <div className="stack gap-16">

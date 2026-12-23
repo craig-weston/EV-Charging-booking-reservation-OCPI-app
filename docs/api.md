@@ -1,82 +1,127 @@
-# API for fleet systems
+# API reference
 
-Your own systems (a TMS, telematics, dispatch or an autonomous vehicle platform) can find charging
-bays and book them through the same API the web app uses, without anyone signing in.
+New here? [Connect your fleet management system](integrate.md) gets you from nothing to a booked bay
+in ten minutes. This page is the detail. The machine-readable version is
+[openapi.json](../public/openapi.json), also served by every deployment at `/openapi.json`.
+
+## The basics
+
+- **Base URL:** `https://your-deployment/api`, or `http://localhost:8787/api` for the sandbox.
+- **Sign in:** send the fleet's key with every request, as `Authorization: Bearer fck_…` or
+  `X-API-Key: fck_…`.
+- **Answers** are JSON: the result in `data`, or an `error` with a `message` for people and often a
+  `code` for software.
+- **Times** are ISO 8601 with a time zone, such as `2026-10-28T13:00:00Z`.
+- **Trucks** can be named by `plate` instead of `vehicle_id` when finding bays, booking, sending depot
+  visits and sending readings.
+
+## Calls
+
+All under `/fleets/{fleet_id}` unless shown otherwise. **W** needs a key that can book.
+
+| Call | | What it does |
+| --- | --- | --- |
+| `GET /key` (no fleet) | | Checks the key and tells you its fleet |
+| `GET …/slots` | | [Finds bays](#finding-bays) a truck can book |
+| `POST …/bookings` | W | [Books](#booking) one |
+| `GET …/bookings?from=&to=` | | Bookings and recent events |
+| `GET …/bookings/{id}` | | One booking, with live charging (`session`) and the charge record (`cdr`) |
+| `PATCH …/bookings/{id}` | W | Sets `driver_id` or `notes` |
+| `POST …/bookings/{id}/change` | W | Asks for a new `start_at` and `end_at` |
+| `POST …/bookings/{id}/cancel` | W | Cancels, with an optional `reason`: `TRAFFIC`, `BROKEN_VEHICLE` or `NO_CANCELED` (no reason given) |
+| `GET`, `POST …/vehicles` · `PUT`, `DELETE …/vehicles/{id}` | W | Trucks |
+| `GET`, `POST …/drivers` · `PUT`, `DELETE …/drivers/{id}` | W | Drivers |
+| `PUT`, `DELETE …/depot-visits/{your uuid}` · `GET …/depot-visits` | W | [Stays at your depot](telematics.md#arrival-and-departure-times-from-your-planning-system) |
+| `GET …/depots/{depot_id}/plan` | | The [depot charging plan](depot-charging.md) |
+| `GET`, `POST …/telemetry` | W | [Battery readings](telematics.md) |
+| `GET /network` (no fleet) | | Every operator's sites, calendars and prices as raw OCPI 2.3.0, if you'd rather do your own matching |
+
+## Finding bays
+
+`GET /fleets/{fleet_id}/slots`
+
+| Query | Default | |
+| --- | --- | --- |
+| `plate` or `vehicle_id` | required | The truck |
+| `at` | now | When you'd like to start |
+| `minutes` | 45 | How long. Rounded up to what each site sells |
+| `flex_minutes` | 120 | How far the start may move, earlier or later |
+| `lat`, `lon`, `radius_km` | anywhere, 50 km | Only sites around here, measured in a straight line |
+| `limit` | 10 | Up to 50 |
+
+Only bays the truck fits are returned: connector, height, length, width, weight and dangerous goods.
+With a place, the nearest come first. Without one, the closest to your time.
+
+```json
+{ "data": {
+  "vehicle": { "id": "…", "name": "Tractor 01", "plate": "PN74 EVH" },
+  "options": [{
+    "site": { "name": "Kestrel Doncaster iPort", "address": "iPort Avenue", "city": "Rossington",
+              "postal_code": "DN11 0BG", "lat": 53.47205, "lon": -1.09905,
+              "operator": "Kestrel Charge (demo)", "distance_km": 124.9 },
+    "start_at": "2026-12-23T12:15:00Z", "end_at": "2026-12-23T13:00:00Z", "shift_minutes": 4,
+    "connector": "IEC_62196_T2_COMBO", "power_kw": 350,
+    "hands_free": false, "notes": ["Chargers don't support Plug & Charge"],
+    "price": { "currency": "GBP", "per_kwh": 0.61, "booking_fee": 6.75,
+               "estimated_kwh": 223, "estimated_total": 142.86, "tax_included": false },
+    "book": { "vehicle_id": "…", "cpo_country_code": "GB", "cpo_party_id": "KCH",
+              "booking_location_id": "KCH-DON-CCS",
+              "start_at": "2026-12-23T12:15:00Z", "end_at": "2026-12-23T13:00:00Z" }
+  }]
+} }
+```
+
+- **`hands_free`** means the number plate opens the gate and charging starts by itself. If it's
+  false, `notes` says what the driver should expect.
+- **`price`** is the operator's published price, before any margin the platform adds. The total is an
+  estimate for the slot. It's null if the operator hasn't given prices.
+
+## Booking
+
+`POST /fleets/{fleet_id}/bookings` with an option's `book` object. You can add `driver_id`,
+`power_required_kw` and `notes`, or use `plate` instead of `vehicle_id`.
+
+**Sending it twice is safe.** If you didn't get an answer, send it again: the same truck, bay and time
+returns the booking you already have, with status 200 instead of 201. Wait for the first request to
+finish or time out before retrying.
+
+| `reservation_status` | Means |
+| --- | --- |
+| `PENDING` | Sent. The operator usually answers within seconds |
+| `RESERVED` | Confirmed. The bay is held |
+| `REJECTED`, `FAILED` | The operator said no, or couldn't be reached. Try another option |
+| `FULFILLED` | The truck arrived and used it |
+| `CANCELED`, `NO_SHOW` | Cancelled by either side, or released because the truck didn't come |
+
+A change keeps the old time, with `pending_action` set, until the operator accepts it.
+
+**The driver's pass** is a page with directions, the arrival window and live status:
+`https://your-deployment/#/pass/{pass_token}`. Anyone with the link can open it, so send it only to the
+driver.
+
+## Errors and limits
+
+| Status | Means |
+| --- | --- |
+| 400 | Something in the request is missing or wrong |
+| 401 `INVALID_API_KEY` | The key is unknown, revoked or expired |
+| 403 `API_KEY_SCOPE` | Keys can't do this. A plain 403 means the key is read-only |
+| 404 | Not found, or it belongs to another fleet |
+| 409 | Not possible now. `SLOT_UNAVAILABLE`: the slot has gone, so search again |
+| 413 | The request is over 256 KB |
+| 422 | The truck doesn't fit this bay. The message says why |
+| 429 | Too many requests from your address (300 a minute). Wait for `Retry-After` seconds |
+| 5xx | Our side. Try again shortly; the message has a reference to quote |
 
 ## API keys
 
-A fleet owner creates keys in **Settings → API keys**:
+A fleet owner creates keys in **Settings → API keys**, either **Book and read** or **Read only**.
 
-- **Book and read** (planner): reads the network, trucks, drivers and bookings, and books, changes
-  and cancels slots. It can also send depot visits and battery readings.
-- **Read only** (viewer): reads only.
+- A key works for one fleet. It can't manage the team, change settings, export data, see the activity
+  log or use admin pages.
+- It's shown once. Only a hash is stored, so a lost key is replaced, not recovered.
+- Keys can expire after 90 days or a year, or not at all. Revoking one stops it straight away.
+- Each shows when it was last used, and bookings made with one record it in `created_by_key`.
 
-A key works for one fleet. It can't manage the team, change fleet settings, export data, see the
-activity log or use admin pages. The key is shown once when it's created; only a SHA-256 hash is
-stored, so a lost key can't be recovered, only revoked and replaced. Keys can expire (90 days,
-1 year) or not; revoking one stops it working immediately. Every key shows when it was last used,
-and creating or revoking one is recorded in the activity log.
-
-Send the key with every request, in either header:
-
-```http
-Authorization: Bearer fck_…
-X-API-Key: fck_…
-```
-
-Keys start with `fck_`, so a leaked key is easy to spot in logs and repositories. Treat a key like a
-password: keep it in your system's secret store, never in code or a browser.
-
-## Booking a bay
-
-Base URL: your deployment, for example `https://book.example.com/api`. Responses are JSON, with the
-result in `data` or an `error` with a `message` and `code`.
-
-1. **Find the truck.** `GET /fleets/{fleet_id}/vehicles` lists the fleet's trucks with their
-   connectors, power, size and Plug & Charge or Autocharge identity.
-2. **Find bays.** `GET /network` returns every connected operator's sites (`locations`), bookable
-   bays with their availability (`booking_locations`, each with `calendars`) and prices (`tariffs`),
-   all in OCPI 2.3.0 format.
-3. **Book.** `POST /fleets/{fleet_id}/bookings`:
-
-   ```json
-   {
-     "vehicle_id": "…",
-     "cpo_country_code": "GB",
-     "cpo_party_id": "VHL",
-     "booking_location_id": "VHL-LUT-CCS",
-     "start_at": "2026-10-28T13:00:00Z",
-     "end_at": "2026-10-28T13:45:00Z",
-     "power_required_kw": 350,
-     "driver_id": null
-   }
-   ```
-
-   The answer is the booking with `reservation_status` `PENDING`; the operator confirms it
-   (`RESERVED`) or rejects it within seconds. A truck that doesn't fit the bay (connector, power,
-   size, dangerous goods, reefer power) is refused with status 422 and the reason.
-4. **Follow it.** `GET /fleets/{fleet_id}/bookings/{id}` shows the status, the operator's terms,
-   the live charging `session` (energy, power, battery level) and the final charge record.
-   `GET /fleets/{fleet_id}/bookings?from=…&to=…` lists bookings with recent events.
-5. **Change or cancel.** `POST /fleets/{fleet_id}/bookings/{id}/change` with `start_at` and
-   `end_at`; `POST /fleets/{fleet_id}/bookings/{id}/cancel` with an optional `reason`.
-
-Bookings made with a key record the key in `created_by_key`.
-
-## Depot charging and battery levels
-
-- **`PUT /fleets/{fleet_id}/depot-visits/{id}`** sends a truck's stay at your depot. Use your own
-  UUID as the id. Send it again whenever the times change; it updates rather than adding twice.
-- **`POST /fleets/{fleet_id}/telemetry`** sends battery readings from any telematics system. Name
-  each truck by plate, VIN or id.
-- **`GET /fleets/{fleet_id}/depots/{depot_id}/plan`** returns the charging plan.
-
-Details and examples: [battery levels from the trucks](telematics.md) and
-[depot charging](depot-charging.md).
-
-## Limits
-
-Requests are rate limited per IP address (status 429 with `Retry-After`) and request bodies are
-capped at 256 KB. Errors: 401 `INVALID_API_KEY` (unknown, revoked or expired key), 403
-`API_KEY_SCOPE` (outside what keys may do), 403 for a write with a read-only key, 404 for anything
-outside the key's fleet.
+Keys start with `fck_`, so a leaked one is easy to spot in logs and repositories. Treat it like a
+password: keep it in your server's secret store, never in code, a browser or an app.

@@ -21,6 +21,7 @@ import { notifyChannels, notifyDriver } from "../notify";
 import { redactPath, reportError, scrub } from "../alerts";
 import { carbonFor } from "../energy";
 import { handlePublicMarket } from "../market";
+import { findBays, type BayOption } from "../../shared/booking/find";
 import { BadReport, fleetSiteReports, reportSite } from "../sitereports";
 import { depotPlan, dispatchDepot, energyRow } from "../depot";
 import { closeEndedEvents, decide, handleFlexInbound, simulateEvent } from "../flex";
@@ -90,12 +91,50 @@ async function apiKeyUser(ctx: Ctx, req: Request): Promise<AuthUser | "invalid" 
 
 /** What an API key may reach: the network, and its own fleet's vehicles, drivers and bookings. */
 function apiKeyAllows(key: NonNullable<AuthUser["apiKey"]>, method: string, seg: string[]): boolean {
-  if (seg[0] === "network" && seg.length === 1 && method === "GET") return true;
+  if ((seg[0] === "network" || seg[0] === "key") && seg.length === 1 && method === "GET") return true;
   if (seg[0] === "energy" && seg[1] === "carbon" && method === "GET") return true;
   if (seg[0] !== "fleets" || seg[1] !== key.fleet_id) return false;
   if (seg.length === 2) return method === "GET";
   if (seg[2] === "depots" && method === "GET") return true; // read depot charging plans
+  if (seg[2] === "slots" && method === "GET") return true;
   return ["vehicles", "drivers", "bookings", "depot-visits", "telemetry"].includes(seg[2]);
+}
+
+/** "Is my key working, and for which fleet?": the first call an integration makes. */
+async function keyInfo(ctx: Ctx, user: AuthUser): Promise<{ name: string; access: "book" | "read"; fleet: { id: string; name: string }; server_time: string }> {
+  if (!user.apiKey) throw new ApiError(400, "Send an API key to use this", "API_KEY_ONLY");
+  const fleet = await ctx.store.getFleet(user.apiKey.fleet_id);
+  if (!fleet) throw new ApiError(404, "Fleet not found");
+  return { name: user.apiKey.name, access: user.apiKey.role === "viewer" ? "read" : "book", fleet: { id: fleet.id, name: fleet.name }, server_time: iso(ctx.now()) };
+}
+
+/** A fleet's truck by our id or by its number plate (spaces and case don't matter). */
+async function fleetVehicle(ctx: Ctx, fleetId: string, ref: { vehicle_id?: unknown; plate?: unknown }): Promise<Vehicle | null> {
+  if (typeof ref.vehicle_id === "string" && ref.vehicle_id) {
+    const v = await ctx.store.getVehicle(ref.vehicle_id);
+    return v && v.fleet_id === fleetId ? v : null;
+  }
+  const plate = typeof ref.plate === "string" ? normalizePlate(ref.plate) : "";
+  return plate ? (await ctx.store.listVehicles(fleetId)).find((v) => normalizePlate(v.plate) === plate) ?? null : null;
+}
+
+/** Bays this truck can book around a time, ready to post back as a booking (shared/booking/find.ts). */
+async function slots(ctx: Ctx, fleetId: string, q: URLSearchParams): Promise<{ vehicle: { id: string; name: string; plate: string }; options: BayOption[] }> {
+  if (!q.get("vehicle_id") && !q.get("plate")) throw new ApiError(400, "Say which truck: plate or vehicle_id");
+  const vehicle = await fleetVehicle(ctx, fleetId, { vehicle_id: q.get("vehicle_id"), plate: q.get("plate") });
+  if (!vehicle) throw new ApiError(404, "Vehicle not found");
+  const num = (name: string, fallback: number, min: number, max: number) => {
+    const raw = q.get(name);
+    const n = raw === null || raw === "" ? fallback : Number(raw);
+    if (!Number.isFinite(n) || n < min || n > max) throw new ApiError(400, `${name} must be a number from ${min} to ${max}`);
+    return n;
+  };
+  const at = q.get("at") ? new Date(q.get("at")!) : ctx.now();
+  if (Number.isNaN(at.getTime())) throw new ApiError(400, "at must be a time like 2026-10-28T13:00:00Z");
+  if (!q.get("lat") !== !q.get("lon")) throw new ApiError(400, "Send lat and lon together");
+  const near = q.get("lat") ? { lat: num("lat", 0, -90, 90), lon: num("lon", 0, -180, 180), radiusKm: num("radius_km", 50, 1, 1000) } : null;
+  const options = findBays(await network(ctx), vehicle, { at, near, minutes: num("minutes", 45, 5, 1440), flexMinutes: num("flex_minutes", 120, 0, 1440), limit: Math.round(num("limit", 10, 1, 50)) }, ctx.now());
+  return { vehicle: { id: vehicle.id, name: vehicle.name, plate: vehicle.plate }, options };
 }
 
 async function clientError(ctx: Ctx, req: Request): Promise<{ ref: string }> {
@@ -179,6 +218,7 @@ export async function handleApi(req: Request, ctx: Ctx): Promise<Response> {
     }
     // `return await` so errors thrown in the sub-routers reach the catch below.
     if (seg[0] === "fleets" && seg[1]) return await fleetRoutes(req, ctx, user, seg[1], seg.slice(2), url);
+    if (seg[0] === "key" && seg.length === 1 && req.method === "GET") return json(await keyInfo(ctx, user));
     if (seg[0] === "network" && req.method === "GET") return json(await network(ctx));
     if (seg[0] === "energy" && seg[1] === "carbon" && !seg[2] && req.method === "GET") {
       return json(await carbonFor(ctx, url.searchParams.get("postcode"), url.searchParams.get("from"), url.searchParams.get("to")));
@@ -490,6 +530,8 @@ async function fleetRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: stri
     return json({ ok: true }, 201);
   }
 
+  if (res === "slots" && !id && m === "GET") return json(await slots(ctx, fleetId, url.searchParams));
+
   if (res === "vehicles") {
     if (!id && m === "GET") return json(await ctx.store.listVehicles(fleetId));
     if (!id && m === "POST") return json(await ctx.store.upsertVehicle(cleanVehicle(ctx, fleetId, await body(req), null)), 201);
@@ -534,9 +576,17 @@ async function fleetRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: stri
       return json({ bookings, events, server_time: iso(ctx.now()) });
     }
     if (!id && m === "POST") {
-      const b = await body<{ vehicle_id: string; driver_id?: string | null; cpo_country_code: string; cpo_party_id: string; booking_location_id: string; start_at: string; end_at: string; power_required_kw?: number | null; notes?: string | null }>(req);
-      const vehicle = await ctx.store.getVehicle(b.vehicle_id);
-      if (!vehicle || vehicle.fleet_id !== fleetId) throw new ApiError(404, "Vehicle not found");
+      const b = await body<{ vehicle_id?: string; plate?: string; driver_id?: string | null; cpo_country_code: string; cpo_party_id: string; booking_location_id: string; start_at: string; end_at: string; power_required_kw?: number | null; notes?: string | null }>(req);
+      const vehicle = await fleetVehicle(ctx, fleetId, b);
+      if (!vehicle) throw new ApiError(404, "Vehicle not found");
+      // A system that didn't hear our answer sends the booking again. The same truck, bay and time
+      // is the same booking, so it gets that one back instead of a second slot (and a second fee).
+      if (user.apiKey && Date.parse(b.start_at) < Date.parse(b.end_at)) {
+        const same = (await ctx.store.listBookings(fleetId, { from: iso(new Date(b.start_at)), to: iso(new Date(b.end_at)), limit: 500 })).find((x) => x.vehicle_id === vehicle.id && (x.reservation_status === "PENDING" || x.reservation_status === "RESERVED")
+          && x.booking_location_id === b.booking_location_id && x.cpo_party_id === upper(b.cpo_party_id ?? "") && x.cpo_country_code === upper(b.cpo_country_code ?? "")
+          && Date.parse(x.start_at) === Date.parse(b.start_at) && Date.parse(x.end_at) === Date.parse(b.end_at));
+        if (same) return json(same);
+      }
       if (!vehicle.active) throw new ApiError(409, "This vehicle is inactive");
       if (b.driver_id) {
         const d = await ctx.store.getDriver(b.driver_id);
@@ -840,8 +890,9 @@ async function visitRoutes(req: Request, ctx: Ctx, user: AuthUser, fleetId: stri
     return json({ ok: true });
   }
   if ((m === "POST" && !id) || ((m === "PATCH" || m === "PUT") && existing) || putNew) {
-    const b = await body<Partial<DepotVisit>>(req);
+    const b = await body<Partial<DepotVisit> & { plate?: string }>(req);
     const merged = { ...(existing ?? {}), ...b } as Partial<DepotVisit>;
+    if (b.plate && !b.vehicle_id) merged.vehicle_id = (await fleetVehicle(ctx, fleetId, { plate: b.plate }))?.id ?? "";
     const depot = row.config.depots.find((d) => d.id === merged.depot_id);
     if (!depot) throw new ApiError(400, "Choose one of your depots");
     const vehicle = merged.vehicle_id ? await ctx.store.getVehicle(merged.vehicle_id) : null;
