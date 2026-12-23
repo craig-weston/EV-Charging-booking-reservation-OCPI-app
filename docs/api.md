@@ -69,7 +69,7 @@ With a place, the nearest come first. Without one, the closest to your time.
                "leave_by": "2026-12-23T13:10:00Z",
                "fees": { "late_cancel": 10, "no_show": 30, "overstay_per_hour": 50 },
                "terms_url": "https://example.com/kestrel/terms" },
-    "already_booked": null,
+    "already_booked": null, "tight_drive": null,
     "book": { "vehicle_id": "…", "cpo_country_code": "GB", "cpo_party_id": "KCH",
               "booking_location_id": "KCH-DON-CCS",
               "start_at": "2026-12-23T12:15:00Z", "end_at": "2026-12-23T13:00:00Z" }
@@ -98,6 +98,10 @@ finish or time out before retrying.
 your user the message. If they mean it, send the request again with `"allow_overlap": true`. Changing a
 booking's time works the same way. To know before you try, look at `already_booked` on each option from
 `slots`: it's the clashing booking, or null.
+
+**If the truck probably can't get there in time** from its last booking, or on to its next, the option has
+a `tight_drive` with the estimated drive and the gap. This is only a warning. The booking isn't refused, so
+show it before your user books.
 
 | `reservation_status` | Means |
 | --- | --- |

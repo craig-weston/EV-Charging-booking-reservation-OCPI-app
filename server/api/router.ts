@@ -21,7 +21,7 @@ import { notifyChannels, notifyDriver } from "../notify";
 import { redactPath, reportError, scrub } from "../alerts";
 import { carbonFor } from "../energy";
 import { handlePublicMarket } from "../market";
-import { clashes } from "../../shared/booking/overlap";
+import { clashes, tooTight } from "../../shared/booking/overlap";
 import { DEFAULT_TZ, fmtDay, fmtRange } from "../../src/app/format";
 import { findBays, type BayOption } from "../../shared/booking/find";
 import { BadReport, fleetSiteReports, reportSite } from "../sitereports";
@@ -137,7 +137,7 @@ async function refuseClash(ctx: Ctx, vehicle: Vehicle, startAt: string, endAt: s
 }
 
 /** Bays this truck can book around a time, ready to post back as a booking (shared/booking/find.ts). */
-async function slots(ctx: Ctx, fleetId: string, q: URLSearchParams): Promise<{ vehicle: { id: string; name: string; plate: string }; options: (BayOption & { already_booked: { booking_id: string; reference: string; start_at: string; end_at: string } | null })[] }> {
+async function slots(ctx: Ctx, fleetId: string, q: URLSearchParams): Promise<{ vehicle: { id: string; name: string; plate: string }; options: (BayOption & { already_booked: { booking_id: string; reference: string; start_at: string; end_at: string } | null; tight_drive: { booking_id: string; reference: string; other: "before" | "after"; km: number; drive_minutes: number; gap_minutes: number } | null })[] }> {
   if (!q.get("vehicle_id") && !q.get("plate")) throw new ApiError(400, "Say which truck: plate or vehicle_id");
   const vehicle = await fleetVehicle(ctx, fleetId, { vehicle_id: q.get("vehicle_id"), plate: q.get("plate") });
   if (!vehicle) throw new ApiError(404, "Vehicle not found");
@@ -151,15 +151,20 @@ async function slots(ctx: Ctx, fleetId: string, q: URLSearchParams): Promise<{ v
   if (Number.isNaN(at.getTime())) throw new ApiError(400, "at must be a time like 2026-10-28T13:00:00Z");
   if (!q.get("lat") !== !q.get("lon")) throw new ApiError(400, "Send lat and lon together");
   const near = q.get("lat") ? { lat: num("lat", 0, -90, 90), lon: num("lon", 0, -180, 180), radiusKm: num("radius_km", 50, 1, 1000) } : null;
-  const options = findBays(await network(ctx), vehicle, { at, near, minutes: num("minutes", 45, 5, 1440), flexMinutes: num("flex_minutes", 120, 0, 1440), limit: Math.round(num("limit", 10, 1, 50)) }, ctx.now());
+  const net = await network(ctx);
+  const options = findBays(net, vehicle, { at, near, minutes: num("minutes", 45, 5, 1440), flexMinutes: num("flex_minutes", 120, 0, 1440), limit: Math.round(num("limit", 10, 1, 50)) }, ctx.now());
   // The same warning a planner gets: this truck's own bookings at each option's time.
   const times = options.flatMap((o) => [Date.parse(o.start_at), Date.parse(o.end_at)]);
-  const own = times.length ? await truckClashes(ctx, vehicle, new Date(Math.min(...times)), new Date(Math.max(...times))) : [];
+  // A day either side, for the drive to and from the bookings around it.
+  const DAY = 86_400_000;
+  const own = times.length ? (await ctx.store.listBookings(fleetId, { from: iso(new Date(Math.min(...times) - DAY)), to: iso(new Date(Math.max(...times) + DAY)), limit: 1000 })).filter((b) => b.vehicle_id === vehicle.id) : [];
+  const places = new Map(net.locations.map((l) => [`${l.country_code}|${l.party_id}|${l.id}`, { lat: Number(l.data.coordinates.latitude), lon: Number(l.data.coordinates.longitude) }]));
   return {
     vehicle: { id: vehicle.id, name: vehicle.name, plate: vehicle.plate },
     options: options.map((o) => {
       const [c] = clashes(own, vehicle.id, new Date(o.start_at), new Date(o.end_at));
-      return { ...o, already_booked: c ? { booking_id: c.id, reference: c.authorization_reference, start_at: c.start_at, end_at: c.end_at } : null };
+      const t = c ? null : tooTight(own, vehicle.id, o.site, new Date(o.start_at), new Date(o.end_at), (b) => places.get(`${b.cpo_country_code}|${b.cpo_party_id}|${b.location_id}`) ?? null);
+      return { ...o, tight_drive: t && { booking_id: t.booking.id, reference: t.booking.authorization_reference, other: t.other, km: t.km, drive_minutes: t.drive_minutes, gap_minutes: t.gap_minutes }, already_booked: c ? { booking_id: c.id, reference: c.authorization_reference, start_at: c.start_at, end_at: c.end_at } : null };
     }),
   };
 }

@@ -133,3 +133,7 @@ export function rankSites(net: NetworkSnapshot, q: PlanQuery): Site[] {
     return (ab ? Math.abs(ab.deltaMin) : 1e9) - (bb ? Math.abs(bb.deltaMin) : 1e9) || a.shortName.localeCompare(b.shortName);
   });
 }
+
+/** Where a site is, for estimating the drive between bookings. */
+export const placeOf = (loc: Location | null | undefined) => (loc ? { lat: Number(loc.coordinates.latitude), lon: Number(loc.coordinates.longitude) } : null);
+export const bookingPlace = (net: NetworkSnapshot | null) => (b: Pick<BookingRow, "cpo_country_code" | "cpo_party_id" | "location_id">) => placeOf(findLocation(net, b.cpo_country_code, b.cpo_party_id, b.location_id));

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildOptions, buildTariffs } from "../server/sim/seed";
+import { LATE_BY_MIN, LORRY_KMH, ROAD_FACTOR } from "../shared/booking/overlap";
 import { deadlines } from "../shared/booking/terms";
 import type { BookingRow } from "../shared/model";
 import { summarizeTariffs } from "../shared/booking/tariffs";
@@ -64,4 +65,8 @@ test("a confirmation that arrives after we gave up still counts", async () => {
   const res = await real(new Request(`${h.ctx.baseUrl}/ocpi/emsp/2.3.0/bookings/${theirs.country_code}/${theirs.party_id}/${theirs.id}`, { method: "PUT", headers: { "Content-Type": "application/json", Authorization: authHeader(sim!.reg.emsp_token), "X-Request-ID": "r", "X-Correlation-ID": "c" }, body: JSON.stringify(theirs) }));
   assert.ok(res.ok, await res.text());
   assert.equal((await h.store.getBooking(b.id))!.reservation_status, "RESERVED");
+});
+
+test("the driving time assumptions are the ones the document gives", () => {
+  assert.ok(doc.includes(`straight line plus ${Math.round((ROAD_FACTOR - 1) * 100)}%, at ${LORRY_KMH} km/h`) && doc.includes(`${LATE_BY_MIN} minutes late or more`));
 });
