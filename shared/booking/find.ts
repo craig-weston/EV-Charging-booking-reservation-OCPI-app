@@ -8,6 +8,7 @@ import { haversineKm, iso, upper } from "../util";
 import { assess } from "./compat";
 import { durationLimits, suggestSlots } from "./slots";
 import { estimateCost, summarizeTariffs } from "./tariffs";
+import { deadlines } from "./terms";
 
 export interface FindInput {
   at: Date;
@@ -34,6 +35,20 @@ export interface BayOption {
   notes: string[];
   /** The operator's published prices, before any platform margin. Energy is an estimate for the slot. */
   price: { currency: string; per_kwh: number | null; booking_fee: number; estimated_kwh: number | null; estimated_total: number | null; tax_included: boolean | null } | null;
+  /** The operator's rules for this slot, as actual times (docs/booking-rules.md). */
+  rules: {
+    /** Last moment to ask for a new time. Null: this operator doesn't allow changes. */
+    change_until: string | null;
+    free_cancel_until: string;
+    /** The earliest the truck may arrive. */
+    arrive_from: string;
+    /** The operator may release the bay after this if the truck hasn't arrived. Null: no time published. */
+    held_until: string | null;
+    leave_by: string;
+    /** Null where the operator hasn't published a fee. In price.currency. */
+    fees: { late_cancel: number | null; no_show: number | null; overstay_per_hour: number | null };
+    terms_url: string | null;
+  };
   /** Post this to /bookings as it is to book the slot. */
   book: { vehicle_id: string; cpo_country_code: string; cpo_party_id: string; booking_location_id: string; start_at: string; end_at: string };
 }
@@ -63,6 +78,7 @@ export function findBays(net: NetworkSnapshot, vehicle: Vehicle, q: FindInput, n
     const perKwh = ts.length ? averageEnergyPrice(ts, slot.start, slot.end, q.timeZone ?? loc.time_zone ?? "Europe/London") ?? sum?.energyPerKwh ?? null : null;
     const est = estimateCost(sum, minutes, a.usableKw, vehicle.battery_kwh, perKwh);
     const start_at = iso(slot.start), end_at = iso(slot.end);
+    const dl = deadlines(bl.booking_terms, slot.start, slot.end);
     out.push({
       site: {
         name: loc.name ?? bl.location_id, address: loc.address, city: loc.city, postal_code: loc.postal_code ?? null, lat, lon,
@@ -75,6 +91,12 @@ export function findBays(net: NetworkSnapshot, vehicle: Vehicle, q: FindInput, n
         currency: sum.currency, per_kwh: perKwh === null ? null : Math.round(perKwh * 10_000) / 10_000, booking_fee: est.booking, estimated_kwh: est.kwh, estimated_total: est.total,
         tax_included: sum.taxIncluded === "YES" ? true : sum.taxIncluded === "NO" ? false : null,
       } : null,
+      rules: {
+        change_until: dl.changeUntil && iso(dl.changeUntil), free_cancel_until: iso(dl.cancelFreeUntil), arrive_from: iso(dl.arriveFrom),
+        held_until: dl.noShowAt && iso(dl.noShowAt), leave_by: iso(dl.stopBy),
+        fees: { late_cancel: sum?.cancelFee ?? null, no_show: sum?.noShowFee ?? null, overstay_per_hour: sum?.overtimePerHour ?? null },
+        terms_url: bl.booking_terms?.booking_terms ?? null,
+      },
       book: { vehicle_id: vehicle.id, cpo_country_code: upper(bl.country_code), cpo_party_id: upper(bl.party_id), booking_location_id: bl.id, start_at, end_at },
     });
   }

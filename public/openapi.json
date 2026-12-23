@@ -2371,6 +2371,87 @@
               "tax_included"
             ]
           },
+          "rules": {
+            "type": "object",
+            "description": "The operator's rules for this slot, as actual times. See docs/booking-rules.md",
+            "required": [
+              "change_until",
+              "free_cancel_until",
+              "arrive_from",
+              "held_until",
+              "leave_by",
+              "fees",
+              "terms_url"
+            ],
+            "properties": {
+              "change_until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Last moment to ask for a new time. Null: no changes allowed"
+              },
+              "free_cancel_until": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "arrive_from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "held_until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The operator may release the bay after this if the truck hasn't arrived. Null: no time published"
+              },
+              "leave_by": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "fees": {
+                "type": "object",
+                "description": "In the price's currency. Null where the operator hasn't published one",
+                "required": [
+                  "late_cancel",
+                  "no_show",
+                  "overstay_per_hour"
+                ],
+                "properties": {
+                  "late_cancel": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Cancelling after free_cancel_until"
+                  },
+                  "no_show": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Not turning up"
+                  },
+                  "overstay_per_hour": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Staying past the slot"
+                  }
+                }
+              },
+              "terms_url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
           "book": {
             "$ref": "#/components/schemas/BookRequest"
           }
@@ -2385,6 +2466,7 @@
           "hands_free",
           "notes",
           "price",
+          "rules",
           "book"
         ]
       },

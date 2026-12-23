@@ -5,6 +5,7 @@
 | I want to… | Read |
 | --- | --- |
 | **Connect an FMS, TMS or telematics platform** | [Connect your FMS](integrate.md) · [API reference](api.md) · [OpenAPI file](../public/openapi.json) · [Webhooks](webhooks.md) · [Examples](../examples/README.md) |
+| **Know the booking rules**: changes, cancelling, late trucks, fees | [Booking rules](booking-rules.md) |
 | Send battery levels and trips | [Battery levels from the trucks](telematics.md) |
 | **Connect charging sites** (operators) | [Testing an OCPI connection](operator-testing.md) |
 | Connect a depot's chargers | [Sending the plan to the chargers](chargers.md) |

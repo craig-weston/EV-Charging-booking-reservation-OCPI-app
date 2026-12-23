@@ -69,6 +69,9 @@ test("the API does what its description says, for every operation", async () => 
     for (const o of near.data.options) {
       assert.ok(km.every((d) => d <= 150) && Math.abs(o.shift_minutes) <= 120);
       assert.ok(Date.parse(o.end_at) - Date.parse(o.start_at) >= 50 * 60_000, "never shorter than asked");
+      const r = o.rules, t = (x: string | null) => Date.parse(x!);
+      assert.ok(t(r.free_cancel_until) <= t(r.change_until) && t(r.change_until) <= t(r.arrive_from) && t(r.arrive_from) <= t(o.start_at) && t(o.start_at) < t(r.held_until) && t(o.end_at) <= t(r.leave_by), "deadlines in order");
+      assert.ok(r.fees.late_cancel! > 0 && r.fees.no_show! > 0);
     }
     // A long truck isn't offered bays for rigids.
     const all = await api<{ options: BayOption[] }>("GET", `${F}/slots?plate=PN74%20EVH&at=${at.toISOString()}&limit=50`);

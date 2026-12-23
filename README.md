@@ -169,7 +169,8 @@ final charge record with energy and cost, all from the operator's OCPI data.
   CitrineOS (free and open source) or the depot operator's system. Chargers answer and report
   faults, and a faulted charger is planned around ([sending the plan to the chargers](docs/chargers.md)).
 - **Bookings:** confirmations, changes, cancellations with reasons, no-shows, and the operator's
-  terms in plain English.
+  terms in plain English ([booking rules](docs/booking-rules.md): how late a truck can be, when
+  cancelling is free, and who decides).
 - **Driver messages:** the pass link by text or WhatsApp, sent automatically when a booking is
   confirmed, changed or cancelled (via Twilio, per fleet), or shared by the planner.
 - **Fleet:** trucks with their charging capabilities and IDs, drivers, and sample trucks to start

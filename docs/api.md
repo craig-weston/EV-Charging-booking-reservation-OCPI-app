@@ -64,6 +64,11 @@ With a place, the nearest come first. Without one, the closest to your time.
     "hands_free": false, "notes": ["Chargers don't support Plug & Charge"],
     "price": { "currency": "GBP", "per_kwh": 0.61, "booking_fee": 6.75,
                "estimated_kwh": 223, "estimated_total": 142.86, "tax_included": false },
+    "rules": { "change_until": "2026-12-23T11:45:00Z", "free_cancel_until": "2026-12-23T11:15:00Z",
+               "arrive_from": "2026-12-23T11:55:00Z", "held_until": "2026-12-23T12:45:00Z",
+               "leave_by": "2026-12-23T13:10:00Z",
+               "fees": { "late_cancel": 10, "no_show": 30, "overstay_per_hour": 50 },
+               "terms_url": "https://example.com/kestrel/terms" },
     "book": { "vehicle_id": "…", "cpo_country_code": "GB", "cpo_party_id": "KCH",
               "booking_location_id": "KCH-DON-CCS",
               "start_at": "2026-12-23T12:15:00Z", "end_at": "2026-12-23T13:00:00Z" }
@@ -75,6 +80,9 @@ With a place, the nearest come first. Without one, the closest to your time.
   false, `notes` says what the driver should expect.
 - **`price`** is the operator's published price, before any margin the platform adds. The total is an
   estimate for the slot. It's null if the operator hasn't given prices.
+
+- **`rules`** are this operator's deadlines for this slot, already worked out as times, and what it
+  costs to miss them. Show them before your user books ([booking rules](booking-rules.md)).
 
 ## Booking
 
