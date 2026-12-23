@@ -117,6 +117,7 @@ Content-Type: application/json
   "soc_start": 25, "soc_target": 90 }
 ```
 
+- Send `plate` instead of `vehicle_id` if that's what you have.
 - **`soc_start`** is your best estimate. Once the truck is close, the plan uses the truck's own
   reading instead.
 - **`soc_target`** is the charge it needs to leave with.
@@ -125,4 +126,4 @@ Content-Type: application/json
 - An id used by another fleet is refused with status 409.
 
 See [depot charging](depot-charging.md) for how the plan is worked out, and the
-[API guide](api.md) for keys and limits.
+[API reference](api.md) for keys and limits.

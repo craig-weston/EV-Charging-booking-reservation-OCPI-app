@@ -7,6 +7,8 @@ providers and individual developers are all welcome.
 
 - **Try it and tell us what's missing.** Open an issue describing your fleet or network and what
   you needed.
+- **Connect your fleet software.** Follow [docs/integrate.md](docs/integrate.md) and tell us what was
+  unclear or missing.
 - **Connect a real operator.** Reports from OCPI 2.3.0 integrations (what worked, what an
   operator's implementation did differently) are especially valuable.
 - **Fix a bug or build a feature.** Comment on an issue first for anything large, so we can agree
@@ -20,6 +22,7 @@ Security problems: please don't open an issue. Follow [SECURITY.md](SECURITY.md)
 ```bash
 npm install          # Node 22+
 npm run dev          # demo mode at http://localhost:5173: API, OCPI and a simulated operator network in your browser
+npm run sandbox      # the API over HTTP with a test key, for integrations (docs/integrate.md)
 npm test             # OCPI flows, booking logic, security controls
 npm run typecheck
 

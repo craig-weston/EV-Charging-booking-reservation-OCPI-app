@@ -1,0 +1,8 @@
+name: An idea
+description: Something that would make this more useful to your fleet or product
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: "What are you trying to do?", description: "The job, rather than the feature. How do you do it today?" }
+    validations: { required: true }

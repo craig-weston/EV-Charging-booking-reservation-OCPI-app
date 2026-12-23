@@ -1,0 +1,36 @@
+name: Connect my system
+description: You have an FMS, TMS, telematics platform or charging network and want to connect it
+title: "Integration: "
+labels: ["integration"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The quickest start is the [integration guide](https://github.com/craig-weston/EV-Charging-booking-reservation-OCPI-app/blob/main/docs/integrate.md): `npm run sandbox` gives you the whole API on your own machine.
+
+        This page is public. Please leave out API keys, customer names, number plates and anything confidential.
+  - type: input
+    id: system
+    attributes: { label: "Which system?", placeholder: "Product name, or 'our own'" }
+    validations: { required: true }
+  - type: dropdown
+    id: role
+    attributes:
+      label: You are
+      options: [A software provider, A fleet or haulier, A charge point operator, A depot operator, Something else]
+    validations: { required: true }
+  - type: checkboxes
+    id: wants
+    attributes:
+      label: What would you like to connect?
+      options:
+        - label: Finding and booking bays
+        - label: Booking updates (webhooks)
+        - label: Trips and depot charging
+        - label: Battery levels
+        - label: Charge records and costs
+        - label: Charging sites, over OCPI
+  - type: textarea
+    id: need
+    attributes: { label: "What do you need?", description: "Anything that's missing or unclear, and whether your system can call an API, receive webhooks or only send files." }
+    validations: { required: true }

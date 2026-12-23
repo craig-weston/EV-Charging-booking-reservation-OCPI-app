@@ -1,5 +1,9 @@
 # Webhooks
 
+Part of [connecting your fleet management system](integrate.md). A complete receiver to copy from:
+[webhook-receiver.mjs](../examples/node/webhook-receiver.mjs). To try it on your own machine, run
+`npm run sandbox -- --webhook http://localhost:3000/hooks/depotcharge`.
+
 Fleet owners can have Depotcharge tell their own systems (a TMS, dispatch board or telematics
 platform) whenever one of their bookings changes. Settings → Webhooks → Add webhook.
 
@@ -64,9 +68,10 @@ import crypto from "node:crypto";
 
 function verify(rawBody, header, secret) {
   const parts = Object.fromEntries(header.split(",").map((p) => p.split("=")));
-  const expected = crypto.createHmac("sha256", secret).update(`${parts.t}.${rawBody}`).digest("hex");
+  const expected = crypto.createHmac("sha256", secret).update(`${parts.t}.${rawBody}`).digest();
+  const given = Buffer.from(parts.v1 ?? "", "hex");
   const fresh = Math.abs(Date.now() / 1000 - Number(parts.t)) < 300;
-  return fresh && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(parts.v1 ?? ""));
+  return fresh && given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 ```
 

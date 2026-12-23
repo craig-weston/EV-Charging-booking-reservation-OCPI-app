@@ -11,7 +11,7 @@ No RFID cards. No payment terminals. No driver app.
 [![OCPI 2.3.0 + Bookings 1.1](https://img.shields.io/badge/OCPI-2.3.0%20%2B%20Bookings%201.1-1b7f48)](https://evroaming.org/ocpi/)
 [![CI](https://github.com/craig-weston/EV-Charging-booking-reservation-OCPI-app/actions/workflows/ci.yml/badge.svg)](https://github.com/craig-weston/EV-Charging-booking-reservation-OCPI-app/actions/workflows/ci.yml)
 
-**[Try the live demo →](https://depotcharge.craigweston.co.uk/#/demo)** sample trucks, bookings and simulated operators in your browser; no sign-up. Run charging sites? **[For operators →](https://depotcharge.craigweston.co.uk/#/operators)**
+**[Try the live demo](https://depotcharge.craigweston.co.uk/#/demo)** · **[Connect your FMS](docs/integrate.md)** · **[For charging operators](https://depotcharge.craigweston.co.uk/#/operators)** · **[All docs](docs/README.md)**
 
 <img src="docs/images/hero.png" alt="Depotcharge: book the bay, the truck does the rest. Plug & Charge, Autocharge and OCPI 2.3.0 Bookings. No RFID cards, no payment terminals, no driver app." width="100%">
 
@@ -27,6 +27,33 @@ queuing at payment terminals.
 truck arrives, the barrier opens for its number plate, and the charger recognises the truck
 itself, by **Plug & Charge** or **Autocharge**, and starts charging. The driver just parks and
 plugs in.
+
+## Connect your fleet management system
+
+Book bays, send trips and get updates from the software your planners already use. It's a plain JSON
+API: one key per fleet, trucks named by number plate, and no OCPI to learn.
+
+```bash
+git clone https://github.com/craig-weston/EV-Charging-booking-reservation-OCPI-app.git
+cd EV-Charging-booking-reservation-OCPI-app
+npm install && npm run sandbox        # the whole API on your machine, with a test key
+node examples/node/book-a-bay.mjs     # in another terminal: finds a bay and books it
+```
+
+```http
+GET  /api/fleets/{id}/slots?plate=PN74EVH&at=2026-10-28T13:00:00Z&lat=52.35&lon=-1.17
+POST /api/fleets/{id}/bookings        ← send back the "book" object from any option
+```
+
+| | |
+| --- | --- |
+| **[Integration guide](docs/integrate.md)** | From nothing to a booked bay in ten minutes, then going live |
+| **[API reference](docs/api.md)** · [OpenAPI](public/openapi.json) | Every call. Import it into Postman, or generate a client for C#, Java, Go… |
+| **[Webhooks](docs/webhooks.md)** | Signed updates when a booking is confirmed, moved, cancelled or charged |
+| **[Examples](examples/README.md)** | Node.js and Python, nothing to install, tested on every change |
+
+Stuck, or need something that isn't there?
+[Tell us which system you're connecting](https://github.com/craig-weston/EV-Charging-booking-reservation-OCPI-app/issues/new?template=integration.yml).
 
 ## Why fleets choose it
 
@@ -148,9 +175,8 @@ final charge record with energy and cost, all from the operator's OCPI data.
 - **Fleet:** trucks with their charging capabilities and IDs, drivers, and sample trucks to start
   with.
 - **Team:** owners, planners and viewers, single-use invites, and an activity log.
-- **API keys:** your TMS, telematics, dispatch or autonomous vehicle platform can find bays and book
-  them without anyone signing in. Keys are per fleet, read-only or booking, revocable and audited
-  ([API guide](docs/api.md)).
+- **API and webhooks:** your FMS, TMS or telematics platform finds bays, books them and hears about
+  changes ([connect your FMS](docs/integrate.md)).
 - **Animated guides:** a step-by-step simulation of each visit, shown to planners and on every
   driver pass.
 
