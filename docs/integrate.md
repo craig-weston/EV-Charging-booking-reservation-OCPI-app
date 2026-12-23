@@ -92,6 +92,9 @@ C#, Java, Go and others with [OpenAPI Generator](https://openapi-generator.tech)
 
 ## Things worth getting right
 
+- **Show the deadlines.** Each bay's `rules` say how late the truck can be, when cancelling stops being
+  free, and the fees. They differ by operator ([booking rules](booking-rules.md)).
+
 - **Retry safely.** If a booking request times out, send the same one again. The same truck, bay and
   time returns the booking you already have (status 200), not a second one. The same goes for depot
   visits and battery readings.

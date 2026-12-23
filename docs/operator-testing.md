@@ -15,6 +15,8 @@ Ask the operator for:
   [deploy.md](deploy.md#notes-on-the-ocpi-implementation)).
 - **How their test chargers start sessions**: a real or simulated charger, and whether they can
   trigger a session, a CDR, a no-show or a cancellation on request.
+- **Their booking rules** for the test sites: change and cancellation deadlines, how long a late
+  truck's bay is held, and fees ([which fields carry them](booking-rules.md#for-operators-choosing-your-rules)).
 - **A contact** for the test window, and their OCPI party ID (country code and party ID).
 
 On your side, use a **staging deployment**: its own Cloudflare Worker and Supabase project, a
