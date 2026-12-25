@@ -87,6 +87,11 @@ source → truck (kWh needed) → charger × half-hour (charger kW) → half-hou
 - **Departure guarantee:** maximum flow comes first, so every truck is filled whenever that's
   physically possible.
 - **Cost:** among those plans, the cheapest is chosen (price, plus carbon at the goal's weight).
+- **How it's fast:** a half-hour's cost doesn't depend on which truck charges in it. So half-hours
+  are filled cheapest first, each as full as the trucks allow. Earlier trucks are moved between
+  half-hours when that frees room, but an earlier half-hour's load is never lowered. This finds
+  exactly the cheapest plan: `tests/optimise-exact.test.ts` checks it against the earlier solver on
+  random depots. 80 trucks over three days take about 4 ms.
 - **Shortfalls:** trucks that can't be filled in time are shown with their shortfall rather than
   silently dropped.
 - **Energy needed:** battery kWh × (target − arrival %) ÷ 93% charging efficiency.
@@ -124,5 +129,6 @@ depots with automatic sending switched on (`server/depot.ts → runDepotDispatch
 - Plans cover up to 72 hours ahead.
 - Current charge levels come from the trucks themselves (telematics), planners or the API. The
   chargers' meter values aren't read back yet; their answers, status and faults are.
-- On the Workers free plan (10 ms CPU per request), very large depots (dozens of trucks over
-  several days) may need the paid plan's CPU allowance.
+- Speed: 80 trucks over three days plan in about 4 ms of CPU, and deciding a grid event for them
+  takes about 8 ms. That's inside the Workers free plan's 10 ms per request. Much bigger depots, or
+  depots with many trucks sharing chargers at once, can still need the paid plan.
