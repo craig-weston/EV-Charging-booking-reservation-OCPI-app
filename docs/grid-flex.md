@@ -86,7 +86,13 @@ POST /api/flex/{fleet_id}/events/{event_id}/settlement
 After an event ends (on page load, or the 15-minute cron), an accepted event becomes
 **delivered**:
 
-- delivered kWh = committed kW × hours, which assumes the plan was followed;
+- **measured**, when every charger at the depot sends [meter readings](chargers.md#meter-readings)
+  covering the event: for turn-down, the planned charging (baseline kW × hours) minus the energy
+  the chargers drew; for turn-up, the energy drawn above the baseline. Energy given back (V2G)
+  counts as negative. It's never more than was committed, since aggregators don't pay for extra.
+  The event waits 10 minutes after it ends for the last readings to arrive;
+- **otherwise estimated:** committed kW × hours, which assumes the plan was followed;
+- the event's note says which it was;
 - payment = kWh ÷ 1000 × £/MWh;
 - the fleet's share is the platform's flex share percentage.
 
@@ -98,7 +104,7 @@ with an accountant.
 
 ## Limits
 
-- Delivery is estimated from the plan, not metered; live meter values from the charger management
-  system aren't read back yet.
+- Delivery is measured only when every charger at the depot sends meter values. Otherwise it's
+  estimated from the plan.
 - One aggregator per fleet.
 - Data lives in `flex_events` (migration `20261104000000_grid_flex.sql`).

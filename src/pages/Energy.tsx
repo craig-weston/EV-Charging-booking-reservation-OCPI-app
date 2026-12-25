@@ -8,7 +8,8 @@ import { cleanEnergy, newDepot, type Depot, type DepotGoal, type DepotVisit, typ
 import { carbonBand } from "../../shared/energy/carbon";
 import { PROGRAMME_LABEL, type FlexEvent, type FlexProgramme } from "../../shared/energy/flex";
 import type { DepotPlanView, PlanVisitView } from "../../server/depot";
-import { cannotCharge, type ChargerNow } from "../../shared/energy/chargers";
+import { cannotCharge, freshMeter, type ChargerNow } from "../../shared/energy/chargers";
+import type { MeasuredByCharger } from "../../shared/energy/meter";
 import { useApp } from "../app/state";
 import { ApiFailure } from "../app/backend";
 import { fmtDay, fmtMoney, fmtTime } from "../app/format";
@@ -20,7 +21,7 @@ import { MoreList, MoreRow } from "../components/More";
 import { SupplierPicker } from "../components/SupplierPicker";
 
 type EnergyView = { config: EnergyConfig; state: EnergyState; has_secret: Record<string, boolean> };
-type PlanResponse = DepotPlanView & { dispatch: DepotDispatch | null; chargers?: Record<string, ChargerNow> };
+type PlanResponse = DepotPlanView & { dispatch: DepotDispatch | null; chargers?: Record<string, ChargerNow>; measured?: MeasuredByCharger };
 
 const N0 = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
 const TZ = "Europe/London";
@@ -504,8 +505,9 @@ function TruckRow({ v, depot, S, at, t0, now, hoverBar, canEdit, onEdit }: {
   const ready = v.plan.readyAt ? fmtTime(new Date(v.plan.readyAt), TZ) : null;
   // The charge now, from the truck itself when it reported recently (telematics).
   const truckAt = v.soc_from ? fmtTime(new Date(v.soc_from.at), TZ) : null;
+  const viaCharger = v.soc_from?.source === "charger";
   const soc = truckAt
-    ? <span className="en-fromtruck" title={`From the truck at ${truckAt}`}><Icon name="wifi" size="sm" />{v.visit.soc_start}%</span>
+    ? <span className="en-fromtruck" title={viaCharger ? `The truck told its charger at ${truckAt}` : `From the truck at ${truckAt}`}><Icon name={viaCharger ? "plug" : "wifi"} size="sm" />{v.visit.soc_start}%</span>
     : <>{v.visit.soc_start}%</>;
   const status = v.charger_fault
     ? <><span className="en-fault"><Icon name="alert" size="sm" />{ch ? `${ch.name} fault` : "Charger fault"}</span><span className="en-sub">{soc} → {N0.format(v.soc_ready)}% of {v.visit.soc_target}%</span></>
@@ -514,7 +516,7 @@ function TruckRow({ v, depot, S, at, t0, now, hoverBar, canEdit, onEdit }: {
     : v.outcome === "short"
       ? <><span className="en-short"><Icon name="alert" size="sm" />{N0.format(v.plan.shortfallKwh)} kWh short</span><span className="en-sub">{soc} → {N0.format(v.soc_ready)}% of {v.visit.soc_target}%</span></>
       : <span className="en-sub">{v.battery_kwh ? <>Already at {soc}</> : "Add its battery size in Fleet"}</span>;
-  const words = `${v.plate}${v.name ? `, ${v.name}` : ""}${ch ? ` on ${ch.name}` : ""}: ${here ? "here now" : `arrives ${when(a, now)}`}, leaves ${when(b, now)}. ${v.charger_fault ? `Its charger has a fault: ${v.charger_fault}. ` : ""}${v.outcome === "ready" ? `Ready${ready ? ` by ${ready}` : ""}, ${v.visit.soc_start}% to ${N0.format(v.soc_ready)}%.` : v.outcome === "short" ? `${N0.format(v.plan.shortfallKwh)} kilowatt hours short.` : ""}${truckAt ? ` Charge reported by the truck at ${truckAt}.` : ""}`;
+  const words = `${v.plate}${v.name ? `, ${v.name}` : ""}${ch ? ` on ${ch.name}` : ""}: ${here ? "here now" : `arrives ${when(a, now)}`}, leaves ${when(b, now)}. ${v.charger_fault ? `Its charger has a fault: ${v.charger_fault}. ` : ""}${v.outcome === "ready" ? `Ready${ready ? ` by ${ready}` : ""}, ${v.visit.soc_start}% to ${N0.format(v.soc_ready)}%.` : v.outcome === "short" ? `${N0.format(v.plan.shortfallKwh)} kilowatt hours short.` : ""}${truckAt ? ` Charge reported by the truck${viaCharger ? " through its charger" : ""} at ${truckAt}.` : ""}`;
   const wide = right - left > 24;
   const body = (
     <>
@@ -603,6 +605,25 @@ const STATE_TEXT: Record<NonNullable<ChargerNow["state"]>, string> = {
   offline: "Lost contact: it charges on its own settings until it's back",
 };
 
+/** What the charger's meter says: power now, the truck's charge, and the energy over the last day. */
+function MeterLine({ meter, day }: { meter: ChargerNow["meter"] | null; day?: MeasuredByCharger[string] }) {
+  const now = meter && meter.power_kw != null && Math.abs(meter.power_kw) >= 0.5
+    ? (meter.power_kw > 0 ? `Drawing ${N0.format(meter.power_kw)} kW` : `Giving back ${N0.format(-meter.power_kw)} kW`)
+    : null;
+  const soc = meter?.soc_pct != null ? `truck at ${N0.format(meter.soc_pct)}%` : null;
+  const parts = [now, soc].filter(Boolean);
+  const total = day && (day.import_kwh >= 0.5 || day.export_kwh >= 0.5)
+    ? `Metered since ${fmtTime(new Date(day.since), TZ)}: ${N0.format(day.import_kwh)} kWh in${day.export_kwh >= 0.5 ? `, ${N0.format(day.export_kwh)} kWh given back` : ""}`
+    : null;
+  if (!parts.length && !total) return null;
+  return (
+    <span className="xs en-meter">
+      {parts.length > 0 && <span><Icon name="gauge" size="sm" />{parts.join(" · ").replace(/^./, (c) => c.toUpperCase())}</span>}
+      {total && <span className="muted">{total}</span>}
+    </span>
+  );
+}
+
 function ChargersBody({ depot, plan, canSend, sending, onSend, isOwner, onSettings, now, visits, onMove, onReset }: {
   depot: Depot; plan: PlanResponse; canSend: boolean; sending: boolean; onSend(): void; isOwner: boolean; onSettings(): void; now: Date;
   visits: DepotVisit[]; onMove(v: PlanVisitView, to: Depot["chargers"][number]): Promise<void>; onReset(): Promise<void>;
@@ -645,6 +666,7 @@ function ChargersBody({ depot, plan, canSend, sending, onSend, isOwner, onSettin
                 <span className="grow stack">
                   <span><b>{c.name}</b> <span className="xs muted">{N0.format(c.max_kw)} kW{kind !== "simulator" ? ` · ${c.station_id}` : ""}</span></span>
                   <span className="small">{fault ? `${live?.state === "unavailable" ? "Out of service" : "Fault"}${live?.at ? ` since ${when(live.at, now)}` : ""}: ${live?.fault}` : live?.state ? STATE_TEXT[live.state] : kind === "simulator" ? "Free" : "No report yet"}</span>
+                  {!fault && <MeterLine meter={freshMeter(live, now.getTime())} day={plan.measured?.[c.id]} />}
                   <span className="xs muted">{answerText}</span>
                 </span>
                 {truck && canSend && to && (
@@ -801,6 +823,13 @@ function V2gBody({ depot, plan, isOwner, onSettings }: { depot: Depot; plan: Pla
           <div><b>{r.minSocReached != null ? `${N0.format(r.minSocReached)}%` : "—"}</b><span>lowest charge; never below {cfg.min_soc}%</span></div>
         </div>
       ) : <p className="small muted" style={{ margin: 0 }}>{todo.length ? "Finish the checklist to start planning give-back." : "Nothing to give back in this plan: the price gap doesn't beat battery wear, or the truck's charge is too low to spare."}</p>}
+      {(() => {
+        const m = bidi.map((c) => plan.measured?.[c.id]).filter((x): x is NonNullable<typeof x> => !!x);
+        if (!m.length) return null;
+        const back = m.reduce((a, x) => a + x.export_kwh, 0), into = m.reduce((a, x) => a + x.import_kwh, 0);
+        const since = m.map((x) => x.since).sort()[0];
+        return <p className="small" style={{ margin: 0 }}><Icon name="gauge" size="sm" /> <b>Measured by the V2G {m.length === 1 ? "charger" : "chargers"}</b> since {fmtTime(new Date(since), TZ)}: {N0.format(back)} kWh given back, {N0.format(into)} kWh charged.</p>;
+      })()}
       {todo.length > 0
         ? <ul className="en-todo">{todo.map((c) => <li key={c.label}><Icon name="circleHelp" size="sm" /><span><b>{c.label}</b><span className="xs muted">{c.detail}</span></span></li>)}</ul>
         : <p className="xs muted en-done"><Icon name="circleCheck" size="sm" />Charger, truck, warranty and {cfg.mode === "behind_meter" ? "site-only mode" : "export approval"} all in place.</p>}

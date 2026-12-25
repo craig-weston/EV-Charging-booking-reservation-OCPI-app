@@ -9,13 +9,14 @@
 //   POST /api/flex/{fleet_id}/events/{event_id}/settlement final payment for a delivered event
 // We post to the fleet's report_url: flex.commitment (accept/decline) and flex.delivery.
 import type { Ctx } from "./context";
+import { depotMeasured, type MeterReading } from "../shared/energy/meter";
 import type { FleetEnergyRow } from "../shared/model";
 import type { Depot } from "../shared/energy/depot";
 import { MIN_COMMIT_KW, PROGRAMME_LABEL, flexPayment, hoursOf, newEvent, type FlexDirection, type FlexEvent, type FlexProgramme } from "../shared/energy/flex";
 import { depotInputs, energyRow, planFromInputs, type PlanInputs } from "./depot";
 import { hmacHex, signature } from "./webhooks";
 import { fleetTelemetry } from "./telematics";
-import { depotChargers } from "./chargers";
+import { depotChargers, depotMeterLogs, pruneMeterLogs } from "./chargers";
 import { openSecret } from "./security";
 import { ApiError } from "./emsp/service";
 import { iso, localDateKey, localToUtc, uuid } from "../shared/util";
@@ -123,7 +124,26 @@ export async function offerEvent(ctx: Ctx, row: FleetEnergyRow, depot: Depot, p:
   return depot.flex.auto_accept ? decide(ctx, row, stored, true, "auto") : stored;
 }
 
-/** After an event ends: record what was delivered (as planned, until the aggregator settles) and the credit. */
+/** How long after an event to wait for the chargers' meter readings. */
+export const METER_GRACE_MS = 10 * 60_000;
+const N1 = (x: number) => (Math.round(x * 10) / 10).toLocaleString("en-GB");
+
+/** What the depot really delivered in an event, from the chargers' meters: turn-down is the planned
+ *  charging (baseline) minus what was drawn; turn-up is what was drawn above it. Never more than was
+ *  committed (aggregators don't pay for extra). Null unless every charger's meter covers the event. */
+export function measuredDelivery(ev: Pick<FlexEvent, "start_at" | "end_at" | "direction" | "baseline_kw" | "committed_kw">, logs: Record<string, MeterReading[]>, chargers: string[]): number | null {
+  const m = depotMeasured(logs, chargers, Date.parse(ev.start_at), Date.parse(ev.end_at));
+  if (!m.complete) return null;
+  const hours = (Date.parse(ev.end_at) - Date.parse(ev.start_at)) / 3_600_000;
+  const base = (ev.baseline_kw ?? 0) * hours;
+  const drawn = m.import_kwh - m.export_kwh;
+  const delivered = ev.direction === "down" ? base - drawn : drawn - base;
+  const cap = (ev.committed_kw ?? 0) * hours;
+  return Math.round(Math.max(0, Math.min(cap, delivered)) * 10) / 10;
+}
+
+/** After an event ends: record what was delivered (measured by the chargers' meters where they cover
+ *  it, else as planned) and the credit, estimated until the aggregator settles. */
 export async function closeEndedEvents(ctx: Ctx, fleetId: string): Promise<number> {
   const now = ctx.now().getTime();
   const row = await energyRow(ctx, fleetId);
@@ -133,9 +153,15 @@ export async function closeEndedEvents(ctx: Ctx, fleetId: string): Promise<numbe
     if (Date.parse(ev.end_at) > now) continue;
     if (ev.status === "offered") { await ctx.store.upsertFlexEvent({ ...ev, status: "cancelled", reason: "Not decided before it started", updated_at: iso(ctx.now()) }); continue; }
     if (ev.status !== "accepted") continue;
-    const kwh = Math.round((ev.committed_kw ?? 0) * hoursOf(ev) * 10) / 10;
+    const depot = row.config.depots.find((d) => d.id === ev.depot_id);
+    const logs = depot ? await depotMeterLogs(ctx, fleetId, depot) : {};
+    // Chargers that send meter readings get a few minutes for the reading after the event to arrive.
+    if (Object.keys(logs).length && now < Date.parse(ev.end_at) + METER_GRACE_MS) continue;
+    const measured = depot ? measuredDelivery(ev, logs, depot.chargers.map((c) => c.id)) : null;
+    const kwh = measured ?? Math.round((ev.committed_kw ?? 0) * hoursOf(ev) * 10) / 10;
     const pay = flexPayment(kwh, ev.price_per_mwh, share);
-    const done = await ctx.store.upsertFlexEvent({ ...ev, status: "delivered", delivered_kwh: kwh, payment_gbp: pay.payment, fleet_share_pct: share, fleet_credit_gbp: pay.credit, estimated: true, updated_at: iso(ctx.now()) });
+    const note = measured != null ? `${N1(kwh)} kWh measured by the chargers' meters` : "Estimated from the plan: the chargers' meters didn't cover the event";
+    const done = await ctx.store.upsertFlexEvent({ ...ev, status: "delivered", delivered_kwh: kwh, payment_gbp: pay.payment, fleet_share_pct: share, fleet_credit_gbp: pay.credit, estimated: true, reason: note, updated_at: iso(ctx.now()) });
     ctx.waitUntil(report(ctx, row, "flex.delivery", done));
     n++;
   }
@@ -231,7 +257,11 @@ export async function simulateEvent(ctx: Ctx, row: FleetEnergyRow, depot: Depot,
 /** Cron: close ended events for every fleet taking part (delivery reports and credits). */
 export async function runFlexHousekeeping(ctx: Ctx): Promise<number> {
   let n = 0;
+  const now = ctx.now();
+  // Once a day (the 03:00 UTC run): drop meter readings older than the logs are needed for.
+  const prune = now.getUTCHours() === 3 && now.getUTCMinutes() < 15;
   for (const row of await ctx.store.listEnergy()) {
+    if (prune) for (const d of row.config.depots ?? []) await pruneMeterLogs(ctx, row.fleet_id, d).catch(() => 0);
     if (!row.config.depots?.some((d) => d.flex?.enabled)) continue;
     try { n += await closeEndedEvents(ctx, row.fleet_id); } catch (e) { console.warn("flex housekeeping failed", row.fleet_id, e); }
   }

@@ -56,7 +56,8 @@ The details:
 - **Answers:** CitrineOS passes the charger's answer (`{ "status": "Accepted" }`, or `Rejected`
   with a reason) to the callback address.
 - **Subscriptions:** the first time a plan goes to a station, Depotcharge asks CitrineOS to forward
-  that station's `StatusNotification` and `NotifyEvent` messages, plus its connects and disconnects.
+  that station's `StatusNotification`, `NotifyEvent`, `MeterValues` and `TransactionEvent` messages,
+  plus its connects and disconnects.
   It uses `POST {address}/ocpprouter/subscription`, or `/data/ocpprouter/subscription` on
   CitrineOS 1.x. These messages go to the depot's report address.
 - **Report address:** both the callback and report addresses contain a secret token unique to the
@@ -147,5 +148,46 @@ Station messages that are understood:
 
 - `StatusNotification` from OCPP 2.0.1, 2.1 or 1.6. OCPP 1.6 error codes are shown in plain words.
 - `NotifyEvent`: the `Problem` and `AvailabilityState` variables.
+- `MeterValues` (1.6, 2.0.1, 2.1) and the meter values inside `TransactionEvent`: see
+  [meter readings](#meter-readings).
 
 Anything else is accepted and ignored.
+
+## Meter readings
+
+Chargers measure what they deliver. When a station sends meter values, Depotcharge reads four of
+them:
+
+| Measurand | Used for |
+|---|---|
+| `Energy.Active.Import.Register` | energy into the truck, a running total |
+| `Energy.Active.Export.Register` | energy given back (V2G), a running total |
+| `Power.Active.Import` / `Power.Active.Export` | power now |
+| `SoC` | the truck's battery level, which the truck tells the charger over ISO 15118 |
+
+Units can be Wh, kWh, W or kW, with OCPP 2.x's power-of-ten `multiplier`. Per-phase values are
+skipped, since the totals are what count. A reading for the whole station (EVSE 0) is used only
+when the station has a single charger.
+
+Each charger keeps its latest reading, plus its last reading in each half-hour for 15 days. Energy
+over any window is the register at the end minus the register at the start, so a missed message
+doesn't lose energy. If either end has no reading within 40 minutes, or the meter was reset, the
+figure is left unknown rather than guessed.
+
+Where the readings show:
+
+- **Chargers row:** power now, the truck's charge, and the energy measured over the last 24 hours.
+- **Charge levels:** for a truck on its charger, a fresh `SoC` reading (under 20 minutes old)
+  replaces the typed-in figure. It also replaces the truck's telematics reading when it's newer.
+  The plan then works from the battery's real level.
+- **Grid flexibility:** events are paid on [measured delivery](grid-flex.md#payment-and-statements)
+  when every charger at the depot sends readings.
+- **V2G pilot:** the panel shows the energy the V2G chargers measured going back and in.
+
+Configure the station to send clock-aligned meter values, every 5 or 15 minutes and at least once a
+half-hour, with the measurands above. In OCPP 2.x that's `AlignedDataCtrlr.Measurands` and
+`AlignedDataCtrlr.Interval`. In 1.6 it's `MeterValuesAlignedData` and `ClockAlignedDataInterval`.
+
+The simulator's chargers do the same: each follows the power steps it accepted, its registers count
+up, and it reports once a half-hour. A truck plugged in when the plan was sent reports its charge
+rising.
