@@ -13,6 +13,7 @@ import { ApiFailure } from "../app/backend";
 import { DEFAULT_TZ, fmtDay, fmtDuration, fmtRange, fmtTime } from "../app/format";
 import { DEFAULT_KWH_PER_KM, planTrip, type TripPlan } from "../app/trip";
 import { useTruckRoute } from "../app/route";
+import { usePlace } from "../app/place";
 import { TripMap } from "../components/TripMap";
 import { href, navigate } from "../app/router";
 import { Empty, Field, Icon, Plate, Spinner, StatusBadge } from "../ui/ui";
@@ -26,8 +27,13 @@ export function TripPage() {
   const { vehicles, drivers, network, now, api, fleetId, upsertBooking, bookings, toast, refreshNetwork, backend } = useApp();
   const active = vehicles.filter((v) => v.active);
   const [vehicleId, setVehicleId] = useState<string>("");
-  const [fromName, setFromName] = useState("London");
-  const [toName, setToName] = useState("Glasgow");
+  // A town from the list, a postcode (NN4 7AB) or a place name: looked up as it's typed.
+  const [fromText, setFromText] = useState("London");
+  const [toText, setToText] = useState("Glasgow");
+  const fromAt = usePlace(backend.publicApi, fromText), toAt = usePlace(backend.publicApi, toText);
+  const from = fromAt.place, to = toAt.place;
+  const fromName = from?.name ?? fromText.trim(), toName = to?.name ?? toText.trim();
+  const samePlace = !!from && !!to && from.lat === to.lat && from.lon === to.lon;
   const tomorrow = new Date(now.getTime() + 24 * 60 * MINUTE);
   const [date, setDate] = useState(localDateKey(tomorrow, DEFAULT_TZ));
   const [time, setTime] = useState("05:00");
@@ -45,7 +51,7 @@ export function TripPage() {
   const vehicle = active.find((v) => v.id === vehicleId) ?? null;
   const defaultKpk = vehicle ? DEFAULT_KWH_PER_KM[vehicle.vehicle_type] ?? 1.2 : 1.2;
   // A real lorry route for this truck's size, when the deployment has one (else the estimate).
-  const routing = useTruckRoute(backend.publicApi, fromName, toName, vehicle);
+  const routing = useTruckRoute(backend.publicApi, from, to, vehicle);
   const route = routing.route;
 
   const depart = useMemo(() => {
@@ -56,13 +62,12 @@ export function TripPage() {
   }, [date, time, now]);
 
   const minute = Math.floor(now.getTime() / 60_000);
-  const inputs = JSON.stringify([vehicleId, fromName, toName, depart.toISOString(), startPct, kwhPerKm, speed, route?.km ?? null]);
+  const inputs = JSON.stringify([vehicleId, from && [from.lat, from.lon], to && [to.lat, to.lon], depart.toISOString(), startPct, kwhPerKm, speed, route?.km ?? null]);
   // Once booking starts, the plan stays as booked: its own bookings take those slots, so planning
   // again would move the stops.
   const [frozen, setFrozen] = useState<{ inputs: string; plan: TripPlan } | null>(null);
   const live: TripPlan | null = useMemo(() => {
-    const from = CITIES.find((c) => c.name === fromName), to = CITIES.find((c) => c.name === toName);
-    if (!network || !vehicle || !from || !to || from === to) return null;
+    if (!network || !vehicle || !from || !to || samePlace) return null;
     return planTrip({
       net: network, vehicle, from, to, depart, now: new Date(minute * 60_000),
       startSoc: Math.min(100, Math.max(5, Number(startPct) || 90)) / 100,
@@ -70,7 +75,7 @@ export function TripPage() {
       speedKmh: Number(speed) >= 30 && Number(speed) <= 90 ? Number(speed) : undefined,
       route,
     });
-  }, [network, vehicle, fromName, toName, depart, minute, startPct, kwhPerKm, speed, route]);
+  }, [network, vehicle, from, to, samePlace, depart, minute, startPct, kwhPerKm, speed, route]);
   const plan = frozen && frozen.inputs === inputs ? frozen.plan : live;
   // New inputs mean a new plan with nothing booked from it yet.
   useEffect(() => { setBooked([]); setFrozen(null); }, [inputs]);
@@ -105,7 +110,6 @@ export function TripPage() {
   const clash = plan && vehicle ? plan.stops.flatMap((s, i) => (typeof booked[i] === "string" ? [] : clashes(bookings, vehicle.id, s.slot.start, s.slot.end, own)))[0] : undefined;
   const tight = clash || !plan || !vehicle ? null : plan.stops.map((s, i) => (typeof booked[i] === "string" ? null : tooTight(bookings, vehicle.id, placeOf(s.location), s.slot.start, s.slot.end, bookingPlace(network), own))).find(Boolean) ?? null;
   const allBooked = !!plan && plan.stops.length > 0 && plan.stops.every((_, i) => typeof booked[i] === "string");
-  const from = CITIES.find((c) => c.name === fromName), to = CITIES.find((c) => c.name === toName);
 
   if (active.length === 0) {
     return <div className="page"><div className="panel"><Empty icon="route" title="Add a truck first" action={<a className="btn primary" href={href("/fleet", { add: 1 })}>Add vehicle</a>}>Trips are planned for one truck: its battery, connectors and size decide where it can charge.</Empty></div></div>;
@@ -130,9 +134,10 @@ export function TripPage() {
               </select>
             )}</Field>
             <div className="trip-two">
-              <Field label="From">{(id) => <select id={id} className="select" value={fromName} onChange={(e) => setFromName(e.target.value)}>{PLACES.map((c) => <option key={c.name}>{c.name}</option>)}</select>}</Field>
-              <Field label="To">{(id) => <select id={id} className="select" value={toName} onChange={(e) => setToName(e.target.value)}>{PLACES.map((c) => <option key={c.name}>{c.name}</option>)}</select>}</Field>
+              <PlaceField label="From" text={fromText} onText={setFromText} at={fromAt} />
+              <PlaceField label="To" text={toText} onText={setToText} at={toAt} />
             </div>
+            <datalist id="trip-places">{PLACES.map((c) => <option key={c.name} value={c.name} />)}</datalist>
             <div className="trip-two">
               <Field label="Leaves on">{(id) => <input id={id} className="input" type="date" value={date} min={localDateKey(now, DEFAULT_TZ)} onChange={(e) => setDate(e.target.value)} />}</Field>
               <Field label="At">{(id) => <input id={id} className="input" type="time" step={900} value={time} onChange={(e) => setTime(e.target.value)} />}</Field>
@@ -162,7 +167,7 @@ export function TripPage() {
 
         <section className="panel trip-plan" aria-live="polite">
           {!plan ? (
-            <Empty icon="route" title={fromName === toName ? "Pick two different places" : "Planning…"} />
+            <Empty icon="route" title={samePlace ? "Pick two different places" : !from || !to ? (fromAt.loading || toAt.loading ? "Finding the place…" : "Choose where from and where to") : "Planning…"} />
           ) : (
             <>
               <div className="trip-summary">
@@ -228,4 +233,15 @@ export function TripPage() {
 function sizeWords(v: { height_cm: number | null; length_cm: number | null; gross_weight_kg: number | null; dangerous_goods: boolean } | null): string {
   if (!v) return "";
   return [v.height_cm ? `${(v.height_cm / 100).toFixed(1)} m high` : "", v.length_cm ? `${(v.length_cm / 100).toFixed(1)} m long` : "", v.gross_weight_kg ? `${Math.round(v.gross_weight_kg / 1000)} t` : "", v.dangerous_goods ? "dangerous goods" : ""].filter(Boolean).join(", ");
+}
+
+/** A From or To box: type a town (suggested from the list), a postcode or a place name. Says which
+ *  place it found, or why it couldn't. */
+function PlaceField({ label, text, onText, at }: { label: string; text: string; onText(v: string): void; at: { place: { name: string; found?: boolean } | null; note: string | null; loading: boolean } }) {
+  const hint = at.loading ? "Finding…" : at.place?.found ? at.place.name : at.note ? null : "A town, postcode or place";
+  return (
+    <Field label={label} hint={hint ?? undefined} error={!at.loading && !at.place && at.note ? at.note : undefined}>{(id) => (
+      <input id={id} className="input" list="trip-places" value={text} onChange={(e) => onText(e.target.value)} autoComplete="off" spellCheck={false} maxLength={100} placeholder="Town, postcode or place" />
+    )}</Field>
+  );
 }
